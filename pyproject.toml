@@ -1,0 +1,38 @@
+# Tool configuration for the whole repository (ruff, mypy, pytest).
+# Packages: backend/app (not installed; run via pythonpath), ml/netsentinel_ml, traffic/netsentinel_traffic.
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["frontend", "data", "artifacts", ".venv", ".local"]
+
+[tool.ruff.format]
+exclude = ["*.md", "docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "C4", "SIM", "RUF"]
+ignore = ["S101"]  # asserts are fine in tests
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S105", "S106"]
+"tests/**" = ["S105", "S106"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = ["backend", "ml", "traffic"]
+explicit_package_bases = true
+exclude = ["frontend/", "\\.venv/", "backend/alembic/versions/"]
+
+[[tool.mypy.overrides]]
+module = ["alembic.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+pythonpath = ["backend", "backend/tests", "ml", "traffic"]
+testpaths = ["backend/tests", "ml/tests", "traffic/tests", "tests"]
+addopts = "-ra --strict-markers --import-mode=importlib"
+markers = [
+    "db: needs a real PostgreSQL server (set TEST_DATABASE_URL); skipped, never passed, when absent",
+]

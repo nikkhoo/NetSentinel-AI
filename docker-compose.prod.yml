@@ -1,0 +1,16 @@
+# Production overrides: no published DB/API ports, restart policies, read-only root filesystems.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# TLS termination is the responsibility of a reverse proxy in front of the frontend service.
+services:
+  db:
+    restart: unless-stopped
+  backend:
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    environment:
+      ENVIRONMENT: production
+  frontend:
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp", "/var/cache/nginx"]

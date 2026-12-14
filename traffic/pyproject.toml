@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netsentinel-traffic"
+version = "0.1.0"
+description = "NetSentinel AI traffic library: packet parsing, flow assembly, collectors."
+requires-python = ">=3.11"
+license = { text = "All rights reserved - decision pending" }
+dependencies = []  # scapy is added in Phase 4 when used.
+
+[tool.setuptools.packages.find]
+include = ["netsentinel_traffic*"]
