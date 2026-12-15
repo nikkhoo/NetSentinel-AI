@@ -10,7 +10,7 @@ WORKDIR /srv
 
 # Dependencies first for layer caching.
 COPY backend/requirements/base.txt backend/requirements/base.txt
-RUN pip install -r backend/requirements/base.txt
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* && pip install --use-feature=truststore -r backend/requirements/base.txt
 
 COPY ml ml
 COPY traffic traffic
