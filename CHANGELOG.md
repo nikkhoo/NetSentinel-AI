@@ -5,6 +5,11 @@ pre-release; nothing here is a stable API.
 
 ## [Unreleased]
 
+### Added (Phase 3 - backend core, BC-T1)
+- Dependencies for authentication and hardening: argon2-cffi, PyJWT, slowapi, email-validator (not yet imported).
+- Optional authentication/limit settings with safe defaults; `COOKIE_SECURE` defaults to false (HTTP deployment).
+- `docs/deployment/cookies-and-https.md`.
+
 ### Added (Phase 2 - foundation)
 - Backend skeleton: environment-based configuration that fails fast, structured JSON logging with request IDs,
   RFC 7807 error responses, security headers, `GET /api/v1/system/health` and `/system/ready`.

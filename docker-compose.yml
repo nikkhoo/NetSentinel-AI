@@ -10,6 +10,14 @@ x-backend-env: &backend-env
   LOG_JSON: ${LOG_JSON:-true}
   CORS_ORIGINS: ${CORS_ORIGINS:-}
   LIVE_CAPTURE_ENABLED: "false"   # live capture needs the separate opt-in collector (not part of Phase 2)
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}   # keep false on plain HTTP; see docs/deployment/cookies-and-https.md
+  ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
+  REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-7}
+  LOGIN_MAX_FAILURES: ${LOGIN_MAX_FAILURES:-5}
+  LOGIN_LOCK_MINUTES: ${LOGIN_LOCK_MINUTES:-15}
+  AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-5/minute}
+  EXPORT_MAX_ROWS: ${EXPORT_MAX_ROWS:-50000}
+  TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
 
 services:
   db:

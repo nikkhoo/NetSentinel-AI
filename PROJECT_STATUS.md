@@ -5,7 +5,7 @@ Last updated: **2026-12-19** · Audit of GitHub `main` @ `c9b7128`, Phase 3 (Bac
 ## Current phase
 
 - **Phase 2 — Project Foundation: 11 of 12 tasks verified; T11 open** (the `LICENSE` on `main` is still corrupted; the fix exists only on the unmerged review branch).
-- **Phase 3 (Backend Core, "BC"): plan written, nothing implemented.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
+- **Phase 3 (Backend Core, "BC"): BC-T1 implemented on the review branch (unmerged, awaiting your review); BC-T2…T15 not started.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
 - The ML pipeline (original Phase 3, now "Phase 3-ML") has not started and is deferred.
 
 ## Verified
@@ -26,33 +26,44 @@ Last updated: **2026-12-19** · Audit of GitHub `main` @ `c9b7128`, Phase 3 (Bac
 - The dev-override Compose command in the README (`-f docker-compose.dev.yml`) was not individually confirmed.
 - Proxy-header / real-client-IP behaviour on your server (relevant to BC-T2/T7, D-028).
 
+## BC-T1 results (2026-12-19, sandbox, review branch only)
+
+| Check | Result |
+|---|---|
+| `pytest` with local PostgreSQL 16 | **60 passed, 0 skipped** |
+| `pytest` without a database | 54 passed, **6 skipped** (DB tests; skipped is not passed) |
+| `ruff check`, `ruff format --check` | clean |
+| `mypy backend/app ml/netsentinel_ml traffic/netsentinel_traffic tests` | no issues, 37 files |
+| `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |
+| `docker compose config -q` (base, dev, prod) | valid; `COOKIE_SECURE` is `"false"`, `TRUSTED_PROXY_CIDRS` is `""` |
+| **Not run / unverified** | Docker image build with the new requirements (no Docker daemon in the sandbox); GitHub Actions on the branch; startup with your real `.env` (never read); `npm audit` (frontend unchanged, not re-run) |
+
 ## Open issues found by the audit
 
 | # | Issue | State |
 |---|---|---|
 | 1 | **`LICENSE` on `main` has unresolved merge-conflict markers** (placeholder + MIT "Copyright (c) 2026 mmdr"); contradicts accepted D-018 | User decided: placeholder, no MIT. **Fixed on the review branch only; `main` is unchanged until merged** |
-| 2 | `docker/backend.Dockerfile` changed in `c9b7128` (system trust store) without a decision record | Recorded as D-026 (Proposed); CI build passes |
-| 3 | Alert design references tables that do not exist, lacks IP columns, sorts severity as text | D-025 (Proposed) |
+| 2 | `docker/backend.Dockerfile` changed in `c9b7128` (system trust store) without a decision record | Recorded as D-026; **kept Proposed by the user, change not to be modified**, reason unconfirmed; CI build passed |
+| 3 | Alert design references tables that do not exist, lacks IP columns, sorts severity as text | D-025 (Accepted); BC-T10 |
 | 4 | FastAPI ignores unknown query parameters (design says 422) | planned in BC-T2 |
-| 5 | Backend started without `--proxy-headers`; per-IP rate limits would be shared by all users behind nginx | D-028 (Proposed); BC-T2/T15 |
+| 5 | Backend started without `--proxy-headers`; per-IP rate limits would be shared by all users behind nginx | D-028 (Accepted; CIDR verification on the Ubuntu deployment pending); BC-T2/T15 |
 | 6 | `Secure` refresh cookie does not work over plain HTTP; the verified deployment is HTTP on :8080 | D-024 revised: `COOKIE_SECURE` defaults to false; HTTPS must be verified before enabling; plain-HTTP traffic is unencrypted (documented risk) |
 
 Carried over: Python dependencies are version ranges, not a lockfile; `pytest` shows a Starlette `httpx` deprecation warning. Resolved since the last update: the Python 3.12 path is now exercised by CI.
 
 ## Blockers / needs from the user
 
-1. Review the full text of **D-024…D-029** and approve, change or reject each (they stay Proposed until then).
-2. Approve the exact **BC-T1** changes in `docs/roadmap/bc-t1-change-preview.md` before any code is touched.
+1. Review the **BC-T1** implementation on the review branch; BC-T2 does not start until you say so.
+2. Tell me why the trust-store change (D-026) was needed, so it can be confirmed.
 3. Decide when to merge the review branch (LICENSE fix, plan, tracking updates) into `main`.
-4. HTTPS: not verified. Needed before `COOKIE_SECURE=true`; no action required for BC-T1.
+4. HTTPS: not verified. Required before production authentication is exposed to public users and before `COOKIE_SECURE=true` (D-024).
 5. Datasets (CICIDS2017, UNSW-NB15): still unconfirmed; needed only for the later ML phase.
 
 ## Decision status (see DECISIONS.md)
 
 - **Accepted:** D-003, D-016–D-020, D-023.
-- **Proposed, implementation checked:** D-021, D-022, D-026 (observed in repo; CI build passes).
-- **Accepted 2026-12-19:** D-023 (backend core first, then ML); D-018 reaffirmed.
-- **Proposed, under user review, no implementation:** D-024 (revised for HTTP), D-025, D-027, D-028, D-029.
+- **Accepted 2026-12-19:** D-023 (backend core first, then ML); D-018 reaffirmed; D-024 (with modification: no public auth over plain HTTP), D-025, D-027, D-029; D-028 (verification of CIDRs on the Ubuntu deployment pending). Implementation: only the BC-T1 settings exist so far.
+- **Proposed, implementation checked:** D-021, D-022, D-026 (observed in repo; CI build passes; **kept Proposed by the user**).
 - **Proposed (no objection recorded; work proceeded):** D-001, D-002, D-004–D-015. No decision is "Verified" in the strict sense of user-accepted plus checked.
 
 ## Tracking files
@@ -60,6 +71,6 @@ Carried over: Python dependencies are version ranges, not a lockfile; `pytest` s
 | File | State |
 |---|---|
 | PROJECT_STATUS.md | current (this update) |
-| ROADMAP.md | Phase 2: 11 checked, T11 open; Phase 3 (BC) added with 15 unchecked tasks; ML phase relabelled 3-ML; moved P5 backend tasks annotated |
-| DECISIONS.md | D-001…D-029; D-023 Accepted; D-024…D-029 Proposed (D-024 revised) |
+| ROADMAP.md | Phase 2: 11 checked, T11 open; Phase 3 (BC): BC-T1 checked (branch only), 14 unchecked; ML phase relabelled 3-ML |
+| DECISIONS.md | D-001…D-029; D-023, D-024 (modified), D-025, D-027, D-028, D-029 Accepted; D-026 Proposed |
 | EXPERIMENT_LOG.md | **unchanged: 0 experiments executed**, 12 planned, all NOT EXECUTED |

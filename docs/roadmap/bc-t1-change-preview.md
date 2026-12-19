@@ -1,6 +1,6 @@
-# BC-T1 change preview (NOT APPLIED)
+# BC-T1 change preview
 
-Status: **preview only. No application code, requirement, config or Compose file has been changed.**
+Status: **approved by the user on 2026-12-19 and since applied on the review branch** (the text below is the preview as approved; results are in `PROJECT_STATUS.md`). The proposed `cookies-and-https.md` was extended with a one-paragraph D-024 policy (no public authentication over plain HTTP).
 Date: 2026-12-19 · Branch: `review/phase3-backend-core-plan` · Task: BC-T1 in
 [`phase3-backend-core-plan.md`](phase3-backend-core-plan.md) · Depends on the user's approval of D-024…D-029.
 
