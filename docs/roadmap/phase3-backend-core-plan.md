@@ -1,0 +1,307 @@
+# Phase 3 — Backend Core: Audit and Implementation Plan
+
+Status: **PLAN ONLY. Nothing in this document is implemented.** Date: 2026-12-19.
+Audited revision: GitHub `nikkhoo/NetSentinel-AI` `main` @ `c9b7128` (2026-12-15).
+Decisions referenced are in [`/DECISIONS.md`](../../DECISIONS.md). **D-023 is Accepted** (user, 2026-12-19). **D-024…D-029 are Proposed and under user review; they are not accepted.** Review branch: `review/phase3-backend-core-plan`.
+
+Scope per user directive (2026-12-19): authentication, RBAC, user management, alerts, filtering/pagination/status,
+dashboard and system endpoints, validation/security, migrations, tests. **Out of scope:** ML, PCAP/flow processing,
+frontend pages, live capture (rule 7).
+
+---
+
+## 1. Audit: what exists and what does not
+
+Method: shallow clone of GitHub `main`, compared with the earlier sandbox copy; read all backend sources; re-ran
+the suite; queried GitHub Actions. No `.env` was read or printed.
+
+### 1.1 Implemented and verified
+
+| Area | Evidence |
+|---|---|
+| Config that fails fast (`DATABASE_URL`, `SECRET_KEY` required; placeholder/short secrets rejected; no `*` CORS; live capture off) | `backend/tests/test_config.py` (7 tests) |
+| Structured JSON logging, request IDs, RFC 7807 errors, security headers, CORS allow-list, docs off in production | `backend/tests/test_api_basics.py` (10 tests) |
+| `GET /api/v1/system/health`, `GET /api/v1/system/ready` (503 without DB, no leakage) | same + `test_database.py` |
+| SQLAlchemy 2.0 sync engine, `get_db` dependency, Alembic env, migration `0001` (roles seeded; **no default users**) | `test_database.py` (6 tests, real PostgreSQL 16), drift test |
+| Tables: `roles, users, refresh_tokens, audit_logs, system_events, app_settings` | migration + constraint tests |
+| Import-boundary and repo-hygiene tests | `tests/` (6 tests) |
+| Docker images build; stack healthy; `/system/ready` 200 through nginx | **GitHub Actions run 49521776835 (2026-12-15): all 4 jobs success** (`compose-smoke` verified by me via `gh`); also user-reported local deployment |
+| Re-run today on the GitHub clone | `pytest` 33 passed / 0 skipped (local PostgreSQL 16); `ruff check` + `ruff format --check` clean |
+
+### 1.2 Present but unused (tables or empty packages, no behaviour)
+
+`users`, `refresh_tokens`, `audit_logs`, `system_events`, `app_settings` tables have no code reading or writing them.
+`backend/app/{security,services,repositories,schemas}/` contain only `__init__.py`. Only 2 routes exist (both public).
+
+### 1.3 Missing (all of Phase 3 scope)
+
+- Password hashing, JWT, refresh-token rotation, cookies, login lockout, rate limiting, bootstrap-admin command.
+- RBAC (no permission model, no auth dependency, so **no route is protected**).
+- Audit-log writer, system-event writer, users API, alerts tables/models/API, export, dashboard/system-stat endpoints.
+- Pagination/filter/sort helpers, strict query-parameter rejection, JSON body-size guard.
+- Dependencies: none of `argon2-cffi`, `PyJWT`, `slowapi`, `email-validator` is in `backend/requirements/base.txt`.
+
+### 1.4 Discrepancies and design gaps found by the audit
+
+| # | Finding | Impact | Handling |
+|---|---|---|---|
+| F1 | **`LICENSE` on GitHub contains unresolved merge-conflict markers** (`<<<<<<< HEAD … =======`): my "All rights reserved" placeholder and a GitHub-generated MIT text ("Copyright (c) 2026 mmdr") are both in the file | Invalid licence file; contradicts accepted D-018 unless MIT was intentional | **Resolved on the review branch** (restored to the D-018 placeholder per user decision 2026-12-19; not yet merged to `main`) |
+| F2 | `docker/backend.Dockerfile` changed in `c9b7128`: `apt-get install ca-certificates` + `pip --use-feature=truststore` | Reasonable (commit says "SSL certificate handling") but undocumented | Recorded as D-026 (Proposed); no action |
+| F3 | `PROJECT_STATUS.md`/`ROADMAP.md` still say CI "never run" and Docker "never built" | Outdated | Corrected in this session (see §9) |
+| F4 | ROADMAP numbering: its "Phase 3" is the **ML pipeline**; the directive's "Phase 3" is **backend core** | Ambiguous phase names; the original plan put backend work in Phase 5 | D-023 (Proposed) + labelled in ROADMAP |
+| F5 | DB design makes `security_alerts` reference `traffic_flows`, `ingestion_jobs`, `model_versions` — **tables that do not exist yet** | Alerts migration cannot declare those FKs now | D-025: nullable link columns now, FK constraints added by the migrations that create those tables |
+| F6 | Alert design has no `src_ip`/`dst_ip` columns, yet the API filters by IP and the example payload returns them; flows are retention-limited | Cannot filter/search efficiently; alerts not self-contained | D-025: denormalised network columns on alerts |
+| F7 | Sorting by `severity` as text is alphabetical (`critical < high < informational …`) | Wrong order | D-025: generated `severity_rank` column |
+| F8 | FastAPI **ignores unknown query parameters** by default; design says reject with 422 | Typos silently return unfiltered data | Strict-query dependency (BC-T2) |
+| F9 | Behind nginx every client has the proxy's IP; uvicorn is started without `--proxy-headers` | Per-IP rate limiting would throttle **all users together**; audit IPs would be wrong | D-028; verification needed on the real deployment |
+| F10 | Refresh cookie with `Secure` is dropped by browsers over plain HTTP; the verified deployment is HTTP on port 8080 and HTTPS is not verified | Enabling `Secure` now would silently break session refresh | D-024 (revised): `COOKIE_SECURE` defaults to **false** everywhere; HTTPS must be verified before it is enabled in production; startup WARNING in production while false (BC-T7); documented in `docs/deployment/cookies-and-https.md` (BC-T1) |
+| F11 | Role claims in a JWT go stale (demoted or deactivated user keeps access up to 15 min) | RBAC lag | D-024: token carries only `sub`; user and role are loaded from the DB on every request |
+| F12 | Failed-login and denied-access audit rows must persist although the request returns an error | Audit row lost on rollback | Audit writer commits in its own short transaction (BC-T5) |
+| F13 | Dashboard design lists flow/model metrics that have no data source yet | Risk of fake zeros | D-029: do not register endpoints without a real data source; nullable fields where the endpoint is real but one field is not |
+| F14 | Python dependencies are ranges, not a lockfile; `pytest` shows a Starlette `httpx` deprecation warning | Reproducibility | Carried over; new deps get bounded ranges and are `pip-audit`ed |
+
+---
+
+## 2. Cross-cutting rules (apply to every task)
+
+1. **Layering (D-001, enforced by `tests/test_import_boundaries.py`):** `api` → `services` → `repositories` → `models`; `api` never imports `repositories` or `models`; `schemas` (Pydantic) are separate from ORM models; no ORM object leaves the service layer. The existing boundary test already encodes this; tests must still pass.
+2. **Authentication:** every route requires a valid access token **except** an explicit allow-list: `GET /system/health`, `GET /system/ready`, `POST /auth/login`, `POST /auth/refresh`. A route-table test fails if any other route lacks an auth dependency.
+3. **Validation:** Pydantic models with `extra="forbid"`; bounded string lengths; enums for closed sets; UUID path params; JSON body ≤ 1 MiB; list endpoints `page_size ≤ 200`; sort fields from a whitelist; LIKE patterns escaped.
+4. **Errors:** RFC 7807 only; generic messages for auth failures; no stack traces, SQL, hostnames or token material in responses or logs.
+5. **Logging:** never log passwords, tokens, refresh cookies, or request bodies of auth routes. A test logs in and asserts the log output contains none of them.
+6. **Audit:** every auth event, user change, alert status change, export (including **denied** export attempts) writes an `audit_logs` row: actor, action, resource, outcome, client IP, user agent, small details dict (never secrets).
+7. **Migrations:** one reversible Alembic migration per logical change; `upgrade → downgrade → upgrade` and the model/migration drift test must pass on real PostgreSQL; timestamps `timestamptz` (UTC).
+8. **Dependencies:** add only those listed in BC-T1; bounded ranges; run `pip-audit`; do not add anything else without a new decision.
+9. **Docs-honesty:** endpoints, tables and tests are described as existing only after they exist and pass.
+10. **No secrets:** `.env` is never read, printed or modified by agents; tests use generated values.
+
+### Permission model (proposed D-027)
+
+Permissions are explicit strings mapped to roles in `app/security/permissions.py`; routes declare the permission, not the role.
+
+| Permission | Viewer | Analyst | Admin |
+|---|:--:|:--:|:--:|
+| `dashboard:read`, `alerts:read`, `system:info` | ✔ | ✔ | ✔ |
+| `alerts:write` (acknowledge, status, comment) | ✖ | ✔ | ✔ |
+| **`data:export`** | **✖** | ✔ | ✔ |
+| `users:manage` | ✖ | ✖ | ✔ |
+| `system:admin` (stats, events, audit logs) | ✖ | ✖ | ✔ |
+
+Viewer export denial is enforced server-side, returns 403, **and is audited** as `outcome="denied"`. This implements D-020.
+
+---
+
+## 3. Endpoint summary (target end state of Phase 3)
+
+| Method & path | Permission | Task |
+|---|---|---|
+| `POST /auth/login` (public, rate-limited) | – | BC-T7 |
+| `POST /auth/refresh` (cookie, rate-limited, CSRF-guarded) | – | BC-T7 |
+| `POST /auth/logout`, `GET /auth/me`, `POST /auth/change-password` | any authenticated | BC-T7 |
+| `GET /users`, `POST /users`, `GET /users/{id}`, `PATCH /users/{id}` | `users:manage` | BC-T9 |
+| `POST /users/{id}/deactivate`, `POST /users/{id}/activate`, `POST /users/{id}/reset-password` | `users:manage` | BC-T9 |
+| `GET /alerts`, `GET /alerts/{id}`, `GET /alerts/stats` | `alerts:read` | BC-T11 |
+| `POST /alerts/{id}/acknowledge`, `PATCH /alerts/{id}/status`, `POST /alerts/{id}/comments` | `alerts:write` | BC-T11 |
+| `GET /alerts/export?format=csv\|json` | **`data:export`** | BC-T12 |
+| `GET /dashboard/summary`, `/alerts-by-severity`, `/attack-categories`, `/alert-timeseries`, `/detection-activity`, `/recent-events` | `dashboard:read` | BC-T13 |
+| `GET /system/info` | `system:info` | BC-T13 |
+| `GET /system/stats`, `/system/events`, `/system/audit-logs` | `system:admin` | BC-T13 |
+
+**Deliberately not registered in this phase** (no data source exists; D-029): `/dashboard/traffic-timeseries`,
+`/dashboard/model-performance`, `/traffic/*`, `/models/*`, `/datasets/*`, `/experiments/*`, `/reports/*`,
+`/system/settings` (no consumer yet). An unregistered route answers 404, which is honest; a stub returning zeros would not be.
+
+---
+
+## 4. Ordered task list
+
+Task IDs use prefix **BC** ("backend core"). Dependencies are listed per task. Priority: P0 required, P1 needed for
+the phase goal, P2 optional.
+
+### BC-T1 — Dependencies and settings (P0)
+- **Depends on:** nothing.
+- **Modify:** `backend/requirements/base.txt`, `backend/app/core/config.py`, `.env.example`, `docker-compose.yml` (pass new env vars), `backend/tests/test_config.py`, `CHANGELOG.md`, `README.md` (link only).
+- **Create:** `docs/deployment/cookies-and-https.md` (current HTTP state, risks, steps to enable HTTPS and then `COOKIE_SECURE=true`). Exact changes: [`bc-t1-change-preview.md`](bc-t1-change-preview.md).
+- **Dependencies added (4):** `argon2-cffi>=25.1,<26` (Argon2id), `PyJWT>=2.10,<3` (access tokens; chosen over python-jose, which has had repeated CVEs), `slowapi>=0.1.9,<0.2` (D-006 rate limiting), `email-validator>=2.2,<3` (Pydantic `EmailStr`; DNS deliverability checks stay off). Versions seen on PyPI today: 25.1.0, 2.15.1, 0.1.10, 2.4.0. No `python-multipart` (login is JSON); no `PyYAML` at runtime yet.
+- **New settings (all optional, safe defaults):** `ACCESS_TOKEN_MINUTES=15`, `REFRESH_TOKEN_DAYS=7`, `COOKIE_SECURE` (default **`false` in every environment**; set `true` only after HTTPS is deployed and verified, D-024), `LOGIN_MAX_FAILURES=5`, `LOGIN_LOCK_MINUTES=15`, `AUTH_RATE_LIMIT=5/minute`, `PASSWORD_MIN_LENGTH=12`, `EXPORT_MAX_ROWS=50000`, `TRUSTED_PROXY_CIDRS` (default empty), `MAX_JSON_BODY_BYTES=1048576`.
+- **Security:** validators reject `ACCESS_TOKEN_MINUTES > 60`, `PASSWORD_MIN_LENGTH < 12`, malformed `AUTH_RATE_LIMIT`, and `TRUSTED_PROXY_CIDRS` entries that are invalid or match everything (`/0`); the JWT signing key is `SECRET_KEY` (already required, ≥ 32 chars, placeholder-checked).
+- **Tests:** extend `test_config.py` (defaults, bounds, `COOKIE_SECURE` default per environment); `pip-audit` on the new set.
+- **Acceptance:** app still starts with the existing `.env`; `make check` passes; `pip-audit` clean or findings triaged; CI green.
+
+### BC-T2 — API plumbing (P0)
+- **Depends on:** BC-T1.
+- **Create:** `app/api/deps.py` (pagination, strict query params, client IP), `app/schemas/common.py` (`Page[T]`, `PageParams`, `SortParam`), `app/core/body_limit.py` (ASGI JSON body-size guard), `app/core/ratelimit.py` (limiter + RFC 7807 429 handler with `Retry-After`).
+- **Modify:** `app/main.py`, `app/core/errors.py` (429, 413, 409 titles).
+- **Behaviour:** `page` ≥ 1, `page_size` 1–200 default 50; response `{items,total,page,page_size}`; unknown query params → 422 listing the offending names; invalid sort field → 422; request body over limit → 413 problem+json; client IP taken from `X-Forwarded-For` only when the direct peer is in `TRUSTED_PROXY_CIDRS` (D-028).
+- **Security:** spoofed `X-Forwarded-For` from an untrusted peer is ignored; limiter errors never reveal other users' keys.
+- **Tests:** unit tests on a probe app: pagination bounds, unknown param rejection, oversized body, XFF trusted/untrusted, 429 shape and header.
+- **Acceptance:** all new tests pass; existing 33 still pass.
+
+### BC-T3 — Password and token primitives (P0)
+- **Depends on:** BC-T1.
+- **Create:** `app/security/passwords.py`, `app/security/tokens.py`, `app/security/policy.py`.
+- **Behaviour:** `hash_password` (Argon2id, library defaults = RFC 9106 low-memory profile), `verify_password`, `needs_rehash`, `dummy_verify()` for unknown-user timing equalisation; password policy: length 12–128, must not equal or contain username or e-mail local part, rejects whitespace-only; access token = JWT HS256 with `sub, iat, exp, jti, iss="netsentinel", aud="netsentinel-api"`, algorithm pinned on decode, `exp/iat/sub/iss/aud` required; refresh token = 256-bit `secrets.token_urlsafe`, stored as SHA-256 hex (fast hash is appropriate for high-entropy random tokens).
+- **Security:** `alg=none` and algorithm-confusion tokens rejected; constant-time comparison; no token or hash ever logged.
+- **Tests:** hash round-trip, wrong password, rehash flag, hash string starts with `$argon2id$`; JWT valid/expired/tampered/wrong-aud/wrong-iss/`alg=none`/missing-claim; policy table of accepted/rejected passwords; refresh token uniqueness and hash stability.
+- **Acceptance:** tests pass; mypy strict clean.
+
+### BC-T4 — Auth data layer: migration 0002, repositories (P0)
+- **Depends on:** BC-T3.
+- **Create:** `alembic/versions/…_0002_auth_extensions.py`, `app/repositories/users.py`, `app/repositories/refresh_tokens.py`, `app/schemas/users.py` (user read model, no hash field).
+- **Modify:** `app/models/auth.py`.
+- **Migration 0002:** `users.must_change_password boolean not null default false`; `refresh_tokens.replaced_by uuid null` (rotation chain) and `refresh_tokens.user_agent text null`. Everything else needed already exists.
+- **Behaviour:** get by id/username/email (case-insensitive), create, update, list with filters, row-lock helper (`SELECT … FOR UPDATE`) for the last-admin rule; refresh-token insert, lookup by hash, revoke one, revoke family, revoke all for user.
+- **Tests (real PostgreSQL):** up/down/up, drift test, repository CRUD, case-insensitive uniqueness, cascade of tokens on user delete.
+- **Acceptance:** migration reversible; drift test passes; repository tests pass.
+
+### BC-T5 — Audit and system-event services (P0)
+- **Depends on:** BC-T4.
+- **Create:** `app/services/audit.py`, `app/services/system_events.py`, `app/repositories/audit_logs.py`, `app/repositories/system_events.py`.
+- **Behaviour:** `AuditService.record(actor, action, outcome, resource_type?, resource_id?, details?)` writes in its **own** short transaction so failures and denials persist (F12); details are whitelisted, size-capped (4 KiB) and scrubbed of keys named `password|token|secret|authorization`; action names are constants (`auth.login`, `auth.refresh`, `user.create`, `alert.status_change`, `alerts.export`, …).
+- **Security:** audit writes never raise into the request path for non-critical outcomes (logged instead), but a failed write for security events is logged at ERROR.
+- **Tests:** row written on success/failure/denied; survives a rolled-back business transaction; secret-looking keys scrubbed; oversize details truncated.
+- **Acceptance:** tests pass on PostgreSQL.
+
+### BC-T6 — Authentication dependency and RBAC (P0)
+- **Depends on:** BC-T3, BC-T4, BC-T5.
+- **Create:** `app/security/permissions.py`, `app/api/auth_deps.py` (`get_current_user`, `require_permission(...)`, `public` marker).
+- **Behaviour:** parse `Authorization: Bearer`; decode token; **load the user from the DB** and require `is_active`; build a `CurrentUser(id, username, role, permissions)`; `must_change_password` users get 403 `password_change_required` on everything except `/auth/me`, `/auth/change-password`, `/auth/logout`; missing/invalid token → 401 with `WWW-Authenticate: Bearer`; missing permission → 403 and an audit row (`outcome=denied`).
+- **Security:** deactivation or role change takes effect on the next request (F11); error text never says whether the user exists.
+- **Tests:** token → user mapping, deactivated user rejected, demoted user loses permission immediately, the permission matrix as a unit test; **route-table test**: introspect `app.routes` and fail if any route outside the public allow-list lacks an auth dependency.
+- **Acceptance:** all tests pass; adding an unprotected route in a scratch test makes the route-table test fail (demonstrated).
+
+### BC-T7 — Auth endpoints (P0)
+- **Depends on:** BC-T2, BC-T5, BC-T6.
+- **Create:** `app/api/v1/auth.py`, `app/services/auth.py`, `app/schemas/auth.py`.
+- **Modify:** `app/api/v1/router.py`.
+- **Behaviour:**
+  - `POST /auth/login` `{username, password}` → `200 {access_token, token_type:"bearer", expires_in, user}` and sets cookie `ns_refresh` (`HttpOnly`, `SameSite=Strict`, `Secure` per `COOKIE_SECURE` (default false; a startup WARNING is logged when `ENVIRONMENT=production` and it is false), `Path=/api/v1/auth`, `Max-Age=REFRESH_TOKEN_DAYS`). Same generic `401` for unknown user, wrong password, inactive and locked accounts; unknown users still pay one dummy Argon2 verification. After `LOGIN_MAX_FAILURES` consecutive failures the account locks for `LOGIN_LOCK_MINUTES`; success resets the counter and rehashes if parameters changed. IP rate limit `AUTH_RATE_LIMIT` (429 problem+json).
+  - `POST /auth/refresh`: requires header `X-Requested-With: netsentinel` and, when an `Origin` header is present, an origin in the CORS allow-list (CSRF guard); rotates the token; presenting an already-rotated or revoked token **revokes the whole family** and is audited as reuse (`401`).
+  - `POST /auth/logout`: revokes the family, clears the cookie, idempotent `204`.
+  - `GET /auth/me`: user + permission list.
+  - `POST /auth/change-password`: needs current password, policy-checked, revokes all the user's refresh tokens, clears `must_change_password`, `204`.
+- **Security:** no user enumeration (response and timing); no credentials in logs; cookie scoped to the auth path; every event audited.
+- **Tests:** login success/each failure path returns identical body; lockout after N failures then recovery after the lock expires (time controlled by injecting the clock); counter reset; rate-limit 429; refresh rotates, old token rejected, **reuse revokes family**; CSRF header and bad Origin rejected; logout idempotent; change-password revokes sessions; cookie attributes asserted; log-scrubbing test; OpenAPI lists the routes.
+- **Acceptance:** full auth suite passes on PostgreSQL; manual `curl` login/refresh/logout against the running dev server succeeds.
+
+### BC-T8 — Bootstrap administrator command (P0)
+- **Depends on:** BC-T4, BC-T5.
+- **Create:** `app/cli.py` (`python -m app.cli create-admin --username U --email E`).
+- **Behaviour:** reads the password from a hidden prompt, or from stdin with `--password-stdin` (never from an argument or environment variable, to keep it out of shell history and process lists); applies the password policy; refuses an existing username/e-mail; writes an audit row `user.bootstrap_admin`. Documented as `docker compose run --rm backend python -m app.cli create-admin …`.
+- **Tests:** creates an admin with Argon2id hash; weak password refused; duplicate refused; audit row present; no password in output.
+- **Acceptance:** tests pass; **UNVERIFIED until you run it in Compose** (verification step to be added to `docs/deployment/verification.md`).
+
+### BC-T9 — User management API (P0)
+- **Depends on:** BC-T6, BC-T7.
+- **Create:** `app/api/v1/users.py`, `app/services/users.py`.
+- **Behaviour:** `GET /users` (pagination; filters `role`, `is_active`, `q` on username/e-mail); `POST /users` (admin sets username, e-mail, role, initial password → `must_change_password=true`); `GET /users/{id}`; `PATCH /users/{id}` (`email`, `role`, no password field); `POST /users/{id}/deactivate|activate`; `POST /users/{id}/reset-password` (sets a new temporary password, `must_change_password=true`, revokes all sessions). Username `^[a-z0-9._-]{3,32}$` stored lowercase; e-mail stored lowercase.
+- **Security:** `users:manage` only; **cannot remove, demote or deactivate the last active admin** (checked under a row lock to be race-safe); no endpoint ever returns `password_hash`; mass-assignment blocked by `extra="forbid"`; responses never expose lock counters beyond `locked_until`; every action audited.
+- **Tests:** CRUD; duplicate username/e-mail (case-insensitive) → 409; last-admin rule incl. a concurrent-request test; role-matrix (viewer/analyst get 403); reset-password revokes sessions and forces change; hash never in any response; validation failures → 422.
+- **Acceptance:** tests pass; route-table test still green.
+
+### BC-T10 — Alerts schema: migration 0003, models, repository, service core (P0)
+- **Depends on:** BC-T4.
+- **Create:** `alembic/versions/…_0003_alerts.py`, `app/models/alerts.py`, `app/repositories/alerts.py`, `app/services/alerts.py`, `app/schemas/alerts.py`.
+- **Tables:**
+  - `security_alerts`: `id uuid`, `detected_at timestamptz`, `severity`, generated `severity_rank smallint`, `status`, `detection_method` (`rule|ml_classifier|ml_anomaly`), `rule_id`, `attack_category`, `confidence numeric(5,4)` (0–1), `anomaly_score double`, `occurrence_count int ≥ 1`, `title`, `summary`, `evidence jsonb` (≤ 16 KiB), `src_ip/dst_ip inet`, `src_port/dst_port int`, `protocol smallint`, `data_origin` (`ingested|demo`, default `ingested`), `acknowledged_by/at`, `assigned_to`, `created_at/updated_at`, and **un-constrained link columns** `flow_id bigint`, `ingestion_job_id uuid`, `model_version_id uuid` (FKs are added by the migrations that create those tables; D-025).
+  - `alert_activity`: `id bigint`, `alert_id` (FK, `CASCADE`), `actor_id` (FK, `SET NULL`), `action`, `from_status`, `to_status`, `comment`, `created_at`.
+  - Checks: severity/status/method/origin enums; `confidence BETWEEN 0 AND 1`; ports 0–65535; `rule_id IS NOT NULL OR model_version_id IS NOT NULL`.
+  - Indexes: `(status, severity_rank DESC, detected_at DESC)`, `(detected_at DESC)`, `(attack_category)`, `(src_ip, detected_at)`, `(dst_ip, detected_at)`, `(detection_method)`, partial index on active statuses, `(alert_id, created_at)` on activity.
+- **Service core:** `AlertService.record_detection(...)` (the entry point the future detection engine will call): validates severity/confidence, dedups on (src, dst, category, method) within a window by incrementing `occurrence_count` on the open alert, writes an activity row. **Severity is passed in by the caller**; the severity-policy loader (D-008) belongs to the detection phase and is not built here; **confidence is never used to derive severity.**
+- **Security:** `evidence` size cap; parameterised queries only; no raw SQL string building.
+- **Tests (PostgreSQL):** up/down/up, drift, constraint violations (bad severity, confidence 1.2, bad port), `severity_rank` ordering correct, dedup increments instead of duplicating, closed alerts are not deduped into, `ON DELETE` behaviours.
+- **Acceptance:** migration reversible; drift clean; tests pass. **No alert API yet; nothing creates alerts outside tests.**
+
+### BC-T11 — Alerts API: list, filter, search, detail, status (P0)
+- **Depends on:** BC-T6, BC-T10.
+- **Create:** `app/api/v1/alerts.py`.
+- **Endpoints and behaviour:**
+  - `GET /alerts`: filters `severity[]`, `status[]`, `category[]`, `method[]`, `src_ip`/`dst_ip` (address or CIDR via `<<=`), `from`/`to` (UTC, `from ≤ to`), `data_origin`, `assigned_to`, `q` (IP or title, LIKE-escaped, max 100 chars); `sort` from `detected_at|severity|status|attack_category|occurrence_count` with `-` prefix (severity sorts by `severity_rank`); pagination (BC-T2); unknown params → 422.
+  - `GET /alerts/{id}`: alert + evidence + activity timeline.
+  - `POST /alerts/{id}/acknowledge`: `new → acknowledged`, sets `acknowledged_by/at`; non-new → 409.
+  - `PATCH /alerts/{id}/status` `{status, comment?, expected_status?}`: transitions enforced server-side (proposed table below), row-locked, `expected_status` mismatch → 409, every change writes `alert_activity` + audit.
+  - `POST /alerts/{id}/comments` `{comment ≤ 2000}`; `GET /alerts/stats` counts by status/severity for the current filters.
+- **Proposed transition table** (to confirm at task start): `new → acknowledged|investigating|resolved|false_positive`; `acknowledged → investigating|resolved|false_positive`; `investigating → resolved|false_positive`; `resolved|false_positive → investigating` (reopen, comment required).
+- **Security:** `alerts:read` for GET (all roles), `alerts:write` for mutations (viewer → 403, audited); comments stored and returned as plain text (never HTML); invalid UUID → 422, unknown → 404 (no existence leak across permissions because alerts are not owner-scoped).
+- **Tests:** each filter alone and combined; CIDR; LIKE-wildcard injection (`%`, `_`, `\`) matches literally; SQL-injection strings in `q`/`sort` harmless; pagination bounds and `total`; severity sort order; every legal and illegal transition; concurrent status changes (one wins, other 409); role matrix for each route; activity/audit rows written.
+- **Acceptance:** tests pass; route-table test green; OpenAPI shows the routes.
+
+### BC-T12 — Alert export, **Admin and Analyst only** (P0)
+- **Depends on:** BC-T11.
+- **Modify:** `app/api/v1/alerts.py`; **Create:** `app/services/export.py`.
+- **Behaviour:** `GET /alerts/export?format=csv|json&<same filters as list>`; streamed with a server-side cursor in batches; if matches exceed `EXPORT_MAX_ROWS` → `422` "narrow your filters" (no silent truncation); fixed `Content-Disposition` filename `alerts-<UTCtimestamp>.csv|json`; moderate per-user rate limit.
+- **Security:** requires `data:export`; **viewer → 403, audited as `alerts.export` / `denied`**; successful export audited with filter summary and row count; CSV injection defence: text cells beginning with `= + - @ TAB CR` are prefixed with `'`; JSON uses a real JSON encoder; no `password`/internal fields in the column set (explicit column whitelist).
+- **Tests:** admin and analyst get 200 with correct bytes and headers; **viewer gets 403 and a `denied` audit row**; unauthenticated 401; row cap → 422; CSV round-trips through `csv.reader`; injection payloads (`=cmd|…`, `@SUM(…)`) neutralised; JSON parses; export respects filters; streaming does not load all rows in memory (batch-size test).
+- **Acceptance:** all pass; this is the explicit verification of the user's permission rule.
+
+### BC-T13 — Dashboard and system endpoints (P1)
+- **Depends on:** BC-T11, BC-T5.
+- **Create:** `app/api/v1/dashboard.py`, extend `app/api/v1/system.py`, `app/services/dashboard.py`, `app/schemas/dashboard.py`.
+- **Dashboard (`dashboard:read`, all roles):** `GET /dashboard/summary?from&to` (alert totals, active alerts, counts by status, `flows_total`/`flows_flagged`/`active_model` **returned as `null`** with `"available": {"flows": false, "models": false}`), `/alerts-by-severity`, `/attack-categories`, `/alert-timeseries?bucket=hour|day` (≤ 1000 points, default last 24 h/30 d), `/detection-activity` (per bucket by method), `/recent-events?limit≤50` (latest alerts + system events). Every response carries `data_origin: none|ingested|demo|mixed` computed from the rows.
+- **System:** `GET /system/info` (any authenticated; version, environment, migration revision, live-capture flag; no secrets), `GET /system/stats` (admin: users by role, alerts total/open, audit/system-event row counts, uptime), `GET /system/events` and `GET /system/audit-logs` (admin; paginated, filterable by level/component/action/actor/outcome/time).
+- **Startup event:** the app writes one `system_events` row on startup (best effort; tolerated if the DB is down).
+- **Security:** audit-log responses omit nothing sensitive that was not stored; admin-only; range parameters validated and bounded.
+- **Tests:** aggregates correct on a seeded test DB (counts verified against hand-computed values), empty database returns `data_origin="none"` with zeros and `null`s for unavailable fields, bucket limits, role matrix, admin-only checks.
+- **Acceptance:** tests pass; no endpoint returns invented values.
+
+### BC-T14 — Labelled demo-data seeder (P2, optional)
+- **Depends on:** BC-T10.
+- **Create:** `scripts/seed_demo_alerts.py`.
+- **Behaviour:** admin-run only; inserts a small number of alerts with `data_origin="demo"` and `rule_id="demo.seed"` so the future dashboard can be looked at; refuses when `ENVIRONMENT=production`; idempotent; `--remove` deletes exactly the demo rows.
+- **Why optional:** nothing produces real alerts until the detection phase; demo rows are always labelled and never counted as results.
+- **Tests:** refuses in production; rows labelled; `--remove` leaves ingested rows untouched; dashboard reports `data_origin="demo"`/`"mixed"` correctly.
+- **Acceptance:** tests pass.
+
+### BC-T15 — Hardening, documentation, regression (P0)
+- **Depends on:** all above.
+- **Create/modify:** `docs/security/backend-auth.md` (threat model, assumptions, limitations), `docs/api/openapi.json` (generated by script, plus a test that it is current), update `docs/architecture/04-api-contracts.md` and `03-database-design.md` for amendments, `docs/deployment/verification.md` (bootstrap-admin and login steps for you to run), `CHANGELOG.md`, `README.md`, `Dockerfile` CMD (`--proxy-headers` and trusted-proxy allow-list, D-028).
+- **Checks:** full `make check`; `pip-audit`; heuristic secret scan; a log-scrubbing test; CORS test with credentials; negative tests for token misuse; a documented list of limitations (in-memory limiter is per process; no MFA; access tokens live until expiry after logout).
+- **Acceptance:** CI green on GitHub; every doc command executed at least once; remaining unverified items listed explicitly.
+
+---
+
+## 5. Migration sequence
+
+| Revision | Content | Reversible | Verified by |
+|---|---|---|---|
+| `0001` (exists, verified) | roles (seeded), users, refresh_tokens, audit_logs, system_events, app_settings | yes | CI + local |
+| `0002` (BC-T4) | `users.must_change_password`, `refresh_tokens.replaced_by`, `refresh_tokens.user_agent` | yes | up/down/up + drift |
+| `0003` (BC-T10) | `security_alerts`, `alert_activity`, indexes, checks | yes | up/down/up + drift + constraint tests |
+
+Later migrations (flows, ingestion jobs, model versions) will add the FK constraints deferred in D-025. Production
+rollout order: back up the database (guide in `docs/deployment/verification.md` §7), run the `migrate` service, start the backend.
+
+## 6. Test plan summary
+
+| Layer | New test files (planned) | Needs PostgreSQL |
+|---|---|---|
+| Config/primitives | `test_config.py` (extend), `test_passwords.py`, `test_tokens.py`, `test_password_policy.py` | no |
+| API plumbing | `test_pagination.py`, `test_strict_query.py`, `test_body_limit.py`, `test_ratelimit.py` | no |
+| Data layer | `test_users_repo.py`, `test_refresh_tokens_repo.py`, `test_alerts_repo.py`, migration tests | yes |
+| Services/API | `test_auth_api.py`, `test_rbac_matrix.py`, `test_route_table_protected.py`, `test_users_api.py`, `test_alerts_api.py`, `test_alerts_export.py`, `test_dashboard_api.py`, `test_system_api.py`, `test_audit_service.py`, `test_cli.py` | yes |
+| Cross-cutting | `test_log_scrubbing.py`, `test_import_boundaries.py` (existing, must stay green) | partly |
+
+Rules: DB tests are skipped (never counted as passed) when `TEST_DATABASE_URL` is unset; CI fails if DB tests are
+skipped; time-dependent behaviour (lockout, token expiry) uses an injectable clock, not `sleep`.
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Per-IP rate limit self-throttles all users behind nginx (F9) | trusted-proxy handling (D-028) and a test; verify on your server |
+| `Secure` refresh cookie breaks session refresh over plain HTTP (F10) | default `false`; HTTPS must be verified before enabling; documented; production warning while false |
+| Over plain HTTP, passwords, tokens and cookies are unencrypted on the wire | accepted only on a trusted network/VPN until HTTPS is verified; documented in BC-T1 doc and BC-T15 security doc |
+| Concurrent refresh calls (SPA double-fire) trip reuse detection | strict behaviour kept; frontend must single-flight refresh; revisit with a short grace window only if it proves a problem |
+| In-memory limiter resets on restart and is per-process | single uvicorn worker (current); documented limitation |
+| Alert FKs added later may fail on rows with dangling link ids | link columns are written only by the detection engine, which will create the referenced rows first; the FK migration includes a pre-check |
+| Scope creep into detection/ML | no severity-policy loader, no flow tables, no ingestion in this phase |
+
+## 8. Verified, unverified, blocked
+
+| State | Items |
+|---|---|
+| **Verified** | everything in §1.1 |
+| **User-reported, not independently seen** | local Docker deployment and "healthy" results; the per-step results of `docs/deployment/verification.md` §4–7 (persistence, failure behaviour, production profile, backup/restore) were not provided |
+| **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the verified deployment is HTTP on port 8080, user-confirmed 2026-12-19); proxy-header behaviour on your server |
+| **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on the review branch; BC-T1 waits only for your approval of D-024…D-029 |
+| **Not started** | all BC tasks (this document is the plan) |
