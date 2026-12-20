@@ -7,7 +7,7 @@ to avoid drift. Related:
 - Dependency graphs and critical path: [`../architecture/02-dependency-map.md`](../architecture/02-dependency-map.md)
 - Current state: [`/PROJECT_STATUS.md`](../../PROJECT_STATUS.md)
 - Decisions: [`/DECISIONS.md`](../../DECISIONS.md)
-- Phase 3 (Backend Core) audit and task specification: [`phase3-backend-core-plan.md`](phase3-backend-core-plan.md) (BC-T1 implemented on the unmerged review branch `review/phase3-backend-core-plan`, PR #1; BC-T2…BC-T15 not started)
+- Phase 3 (Backend Core) audit and task specification: [`phase3-backend-core-plan.md`](phase3-backend-core-plan.md) (BC-T1 implemented and merged to `main` via PR #1, `b049fcf`; BC-T2…BC-T15 not started)
 
 ## Milestones
 

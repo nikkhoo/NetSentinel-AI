@@ -1,17 +1,17 @@
 # BC-T1 change preview (historical) and implementation record
 
 ## Implementation record (updated 2026-12-20)
-- **Implemented** on `review/phase3-backend-core-plan` (unmerged; PR #1, draft): commit `3b8dae5` (BC-T1 as approved) and follow-up `0f2fe45` (review fixes).
+- **Implemented** on `review/phase3-backend-core-plan` (commit `3b8dae5`, BC-T1 as approved, and follow-up `0f2fe45`, review fixes) and **squash-merged to `main` as `b049fcf`** (PR #1, 2026-12-20).
 - **Follow-up changes, which differ from the preview below:** `AUTH_RATE_LIMIT` uses full-string validation; `TRUSTED_PROXY_CIDRS` rejects host bits and networks broader than IPv4 /8 or IPv6 /16 (the preview only rejected `/0` and normalised host bits); `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` are passed through Compose and documented in `.env.example` (10 Compose variables instead of 8); `test_config.py` has more cases.
 - **Checks that ran (sandbox, on the follow-up):** `pytest` 80 passed with PostgreSQL 16 (74 passed, 6 skipped without it); `ruff check`, `ruff format --check`, `mypy` clean; `pip-audit` no known vulnerabilities; `docker compose config -q` valid for base, dev and prod.
-- **GitHub Actions (pull_request):** run 50535464390 on `3b8dae5` and run 50621900555 on `0f2fe45`, both **success** (frontend, backend, audit, compose-smoke; the `audit` job is advisory). The Compose smoke job built the images with the new requirements on a CI runner.
+- **GitHub Actions (pull_request):** run 50535464390 on `3b8dae5` and run 50621900555 on `0f2fe45`, both **success**, as were run 50633456160 (`e510c4a`) and the push run 50637349397 on `main` @ `b049fcf` (frontend, backend, audit, compose-smoke; the `audit` job is advisory). The Compose smoke job built the images with the new requirements on a CI runner.
 - **Still not verified:** startup with the user's real `.env`, a Docker deployment on the user's server, HTTPS, proxy CIDRs on the Ubuntu deployment (D-028).
 
 The sections below are the preview **as it was approved**; they are kept for the record and describe the state before implementation.
 
 ---
 
-Status: **approved by the user on 2026-12-19 and since applied on the review branch** (the text below is the preview as approved; results are in `PROJECT_STATUS.md`). The proposed `cookies-and-https.md` was extended with a one-paragraph D-024 policy (no public authentication over plain HTTP).
+Status: **approved by the user on 2026-12-19 and since implemented and merged to `main` (`b049fcf`)** (the text below is the preview as approved; results are in `PROJECT_STATUS.md`). The proposed `cookies-and-https.md` was extended with a one-paragraph D-024 policy (no public authentication over plain HTTP).
 Date: 2026-12-19 · Branch: `review/phase3-backend-core-plan` · Task: BC-T1 in
 [`phase3-backend-core-plan.md`](phase3-backend-core-plan.md) · Depends on the user's approval of D-024…D-029.
 
