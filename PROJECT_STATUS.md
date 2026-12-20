@@ -14,9 +14,9 @@ Last updated: **2026-12-20** · GitHub `main` @ `b049fcf` (PR #1 squash-merged 2
 |---|---|
 | P2-T1…T6, T8, T10 | as recorded 2026-12-13; re-checked 2026-12-19 (before BC-T1; the suite is now 80 passed with PostgreSQL, see below): `pytest` **33 passed, 0 skipped** on the GitHub clone with a local PostgreSQL 16; `ruff check` and `ruff format --check` clean |
 | P2-T7 Docker images and Compose | GitHub Actions run 49521776835 (2026-12-15): `docker compose up -d --build --wait` succeeded; I queried the job steps with `gh` on 2026-12-19 |
-| P2-T9 CI | two runs on GitHub, both success (2026-12-14, 2026-12-15); latest run: frontend, backend (Python 3.12), audit, compose-smoke all success |
-| `/api/v1/system/ready` through nginx | `curl` step in `compose-smoke` returned success |
-| P2-T7b Compose startup | **user-reported** (2026-12-19) plus the CI evidence above |
+| P2-T9 CI | GitHub Actions runs 49297903372 (2026-12-14) and 49521776835 (2026-12-15) succeeded. Later runs also succeeded: 50535464390, 50621900555, 50633456160 (pull_request) and 50637349397 (push to `main` @ `b049fcf`); jobs frontend, backend (Python 3.12), audit, compose-smoke all success (`audit` is advisory). These run on GitHub-hosted runners with `.env.example` defaults; they do **not** verify the Ubuntu deployment, a real `.env`, or HTTPS |
+| `/api/v1/system/ready` through nginx (CI runner only) | `curl` step in `compose-smoke` returned success on a GitHub-hosted runner, not on the user's server |
+| P2-T7b Compose startup | **user-reported** (2026-12-19): the Docker Compose deployment on the Ubuntu server, served by nginx on port 8080 over **plain HTTP**, is user-reported (outputs not seen by me), plus the CI-runner evidence above |
 
 ## Unverified or only reported
 
@@ -36,7 +36,8 @@ Last updated: **2026-12-20** · GitHub `main` @ `b049fcf` (PR #1 squash-merged 2
 | `mypy backend/app ml/netsentinel_ml traffic/netsentinel_traffic tests` | no issues, 37 files |
 | `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |
 | `docker compose config -q` (base, dev, prod) | valid; `COOKIE_SECURE` is `"false"`, `TRUSTED_PROXY_CIDRS` is `""` |
-| **Not run / unverified** | Docker image build with the new requirements (no Docker daemon in the sandbox); GitHub Actions on the branch; startup with your real `.env` (never read); `npm audit` (frontend unchanged, not re-run) |
+| **Docker / CI** | Docker image builds with the new requirements **were performed successfully by GitHub Actions compose-smoke** (runs listed above). The sandbox itself has **no Docker daemon**, so no image build or container start ran in the sandbox; only `docker compose config -q` ran there |
+| **Not run / unverified** | startup with your real `.env` (never read); a Docker deployment on your Ubuntu server with the new code; HTTPS; `npm audit` in the sandbox (frontend unchanged, not re-run) |
 
 BC-T1 review follow-up (PR #1 review): `AUTH_RATE_LIMIT` now uses full-string validation (trailing newline rejected); `TRUSTED_PROXY_CIDRS` rejects host bits and networks broader than IPv4 /8 or IPv6 /16; `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` are passed through Compose and documented in `.env.example`. Sandbox checks re-run: ruff, ruff format, mypy, pip-audit, and base/dev/prod `docker compose config -q` all clean. GitHub Actions: pull_request runs 50535464390 (`3b8dae5`), 50621900555 (`0f2fe45`) and 50633456160 (`e510c4a`), and the push run 50637349397 on `main` @ `b049fcf`, all **success** (frontend, backend, audit, compose-smoke; `audit` is advisory).
 
@@ -49,7 +50,7 @@ BC-T1 review follow-up (PR #1 review): `AUTH_RATE_LIMIT` now uses full-string va
 | 3 | Alert design references tables that do not exist, lacks IP columns, sorts severity as text | D-025 (Accepted); BC-T10 |
 | 4 | FastAPI ignores unknown query parameters (design says 422) | planned in BC-T2 |
 | 5 | Backend started without `--proxy-headers`; per-IP rate limits would be shared by all users behind nginx | D-028 (Accepted; CIDR verification on the Ubuntu deployment pending); BC-T2/T15 |
-| 6 | `Secure` refresh cookie does not work over plain HTTP; the verified deployment is HTTP on :8080 | D-024 revised: `COOKIE_SECURE` defaults to false; HTTPS must be verified before enabling; plain-HTTP traffic is unencrypted (documented risk) |
+| 6 | `Secure` refresh cookie does not work over plain HTTP; the deployment (user-reported) is HTTP on :8080 and has not been verified by me | D-024 revised: `COOKIE_SECURE` defaults to false; HTTPS must be verified before enabling; plain-HTTP traffic is unencrypted (documented risk) |
 
 Carried over: Python dependencies are version ranges, not a lockfile; `pytest` shows a Starlette `httpx` deprecation warning. Resolved since the last update: the Python 3.12 path is now exercised by CI.
 
