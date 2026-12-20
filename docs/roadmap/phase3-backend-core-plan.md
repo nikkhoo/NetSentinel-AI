@@ -1,6 +1,6 @@
 # Phase 3 — Backend Core: Audit and Implementation Plan
 
-Status: **Plan. Only BC-T1 is implemented (merged to `main` via PR #1, squash commit `b049fcf`, 2026-12-20); BC-T2…BC-T15 are not started.** Date: 2026-12-19 (status lines updated 2026-12-20).
+Status: **Plan. BC-T1 (PR #1, `b049fcf`) and BC-T2 (PR #3, `3f6a8ac`) are implemented and merged to `main` (2026-12-20); BC-T3…BC-T15 are NOT STARTED.** Date: 2026-12-19 (status lines updated 2026-12-20).
 Audited revision: GitHub `nikkhoo/NetSentinel-AI` `main` @ `c9b7128` (2026-12-15); the findings below describe that revision, not the current `main`.
 Decisions referenced are in [`/DECISIONS.md`](../../DECISIONS.md). Decision statuses as in `DECISIONS.md` (user, 2026-12-19): **Accepted:** D-023; D-024 (with modification: authentication must not be exposed to public users over plain HTTP, HTTPS verified before production authentication); D-025; D-027; D-029; D-028 (accepted, **trusted-proxy CIDR verification on the Ubuntu deployment pending**). **Proposed:** D-026 (kept Proposed; trust-store change must not be modified; reason unconfirmed). Plan and BC-T1 were reviewed on branch `review/phase3-backend-core-plan` and merged by PR #1.
 
@@ -137,6 +137,7 @@ the phase goal, P2 optional.
 - **Security:** spoofed `X-Forwarded-For` from an untrusted peer is ignored; limiter errors never reveal other users' keys.
 - **Tests:** unit tests on a probe app: pagination bounds, unknown param rejection, oversized body, XFF trusted/untrusted, 429 shape and header.
 - **Acceptance:** all new tests pass; the existing suite still passes (baseline on `main` @ `b049fcf`: **80 passed, 0 skipped** with PostgreSQL 16 in the sandbox; 74 passed, 6 skipped without a database).
+- **Status (2026-12-20):** implemented and squash-merged to `main` as `3f6a8ac` (PR #3). Sandbox: 143 passed, 0 skipped with PostgreSQL 16 (137 passed, 6 skipped without); ruff, strict mypy, import-boundary and hygiene tests clean; `pip-audit` clean. CI: pull_request run 50658090015 and push run 50658930965 both success. **Deviations:** client-IP logic in `app/core/client_ip.py`; `MAX_PAGE` cap; dedicated `RateLimitExceeded` handler; strict-query and limiter helpers are opt-in and not yet attached to real routes. **Not verified:** nginx `X-Forwarded-For` path and trusted-proxy CIDRs on the Ubuntu server (D-028), Uvicorn `--proxy-headers` interaction (open design question for BC-T15), deployment, HTTPS, real `.env`.
 
 ### BC-T3 — Password and token primitives (P0)
 - **Depends on:** BC-T1.
@@ -303,7 +304,7 @@ skipped; time-dependent behaviour (lockout, token expiry) uses an injectable clo
 |---|---|
 | **Verified** | everything in §1.1 |
 | **User-reported, not independently seen** | local Docker deployment and "healthy" results; the per-step results of `docs/deployment/verification.md` §4–7 (persistence, failure behaviour, production profile, backup/restore) were not provided |
-| **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the Ubuntu HTTP deployment on port 8080 is user-reported 2026-12-19 and not independently verified); proxy-header behaviour on your server |
-| **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on `main` (`b049fcf`); BC-T2 waits for the user's review of the documentation-sync branch |
-| **Implemented, merged** | BC-T1 (PR #1, `b049fcf`; CI success) |
-| **Not started** | BC-T2…BC-T15 |
+| **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the Ubuntu HTTP deployment on port 8080 is user-reported 2026-12-19 and not independently verified); proxy-header behaviour on your server (D-028 pending) and the BC-T15 Uvicorn `--proxy-headers` design (unresolved) |
+| **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on `main` (`b049fcf`); BC-T3 waits for the user's go-ahead |
+| **Implemented, merged** | BC-T1 (PR #1, `b049fcf`; CI success); BC-T2 (PR #3, `3f6a8ac`; CI success) |
+| **Not started** | BC-T3…BC-T15 |

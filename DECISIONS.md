@@ -241,7 +241,7 @@ by default, with no objection recorded); none is `Verified` yet.
 - **Disadvantages:** Slightly more boilerplate than inline checks.
 
 ## D-028 — Client IP and reverse-proxy trust
-- **Date:** 2026-12-19 · **Status:** **Accepted (user, 2026-12-19), subject to verification of the trusted-proxy CIDRs on the actual Ubuntu deployment** · **Implementation:** setting `TRUSTED_PROXY_CIDRS` only (BC-T1); header handling in BC-T2/BC-T15 · **Not verified on the real deployment**
+- **Date:** 2026-12-19 · **Status:** **Accepted (user, 2026-12-19), subject to verification of the trusted-proxy CIDRs on the actual Ubuntu deployment** · **Implementation:** setting `TRUSTED_PROXY_CIDRS` (BC-T1); client-IP resolution from `X-Forwarded-For` for trusted peers, in-process tests only (BC-T2, merged as `3f6a8ac`); Uvicorn `--proxy-headers` and the allow-list are BC-T15 (not implemented) · **Not verified on the real deployment; the Uvicorn interaction is an open design question (BC-T15): Uvicorn rewrites the ASGI peer from `X-Forwarded-For` before BC-T2's trust check, so one trust boundary must be chosen. The decision text below is unchanged.**
 - **Context:** Behind nginx all requests appear to come from the proxy; the backend is started without `--proxy-headers`. Rate limiting and audit logs need the real client address.
 - **Decision:** Honour `X-Forwarded-For` only when the direct peer is inside `TRUSTED_PROXY_CIDRS` (empty by default); the Compose deployment sets it to the Compose network and uvicorn is started with `--proxy-headers` and a matching allow-list.
 - **Alternatives:** trust the header always (spoofable, defeats rate limits); ignore it (all users share one bucket).
