@@ -1,22 +1,22 @@
 # PROJECT_STATUS
 
-Last updated: **2026-12-19** · Audit of GitHub `main` @ `c9b7128`, Phase 3 (Backend Core) planning, user review round 1 (review branch `review/phase3-backend-core-plan`, not merged)
+Last updated: **2026-12-20** · GitHub `main` @ `b049fcf` (PR #1 squash-merged 2026-12-20; push CI run 50637349397 success). Earlier audit of `main` @ `c9b7128` (2026-12-19)
 
 ## Current phase
 
-- **Phase 2 — Project Foundation: 11 of 12 tasks verified; T11 open** (the `LICENSE` on `main` is still corrupted; the fix exists only on the unmerged review branch).
-- **Phase 3 (Backend Core, "BC"): BC-T1 implemented on the review branch (unmerged, awaiting your review); BC-T2…T15 not started.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
+- **Phase 2 — Project Foundation: 11 of 12 tasks verified; T11 open** (the `LICENSE` conflict is fixed on `main` since `b049fcf`; T11 stays open only because the README dev-override Compose command was not individually confirmed).
+- **Phase 3 (Backend Core, "BC"): BC-T1 implemented and merged to `main` via PR #1 (`b049fcf`); BC-T2…T15 not started.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
 - The ML pipeline (original Phase 3, now "Phase 3-ML") has not started and is deferred.
 
 ## Verified
 
 | Item | Evidence |
 |---|---|
-| P2-T1…T6, T8, T10 | as recorded 2026-12-13; re-checked 2026-12-19: `pytest` **33 passed, 0 skipped** on the GitHub clone with a local PostgreSQL 16; `ruff check` and `ruff format --check` clean |
+| P2-T1…T6, T8, T10 | as recorded 2026-12-13; re-checked 2026-12-19 (before BC-T1; the suite is now 80 passed with PostgreSQL, see below): `pytest` **33 passed, 0 skipped** on the GitHub clone with a local PostgreSQL 16; `ruff check` and `ruff format --check` clean |
 | P2-T7 Docker images and Compose | GitHub Actions run 49521776835 (2026-12-15): `docker compose up -d --build --wait` succeeded; I queried the job steps with `gh` on 2026-12-19 |
-| P2-T9 CI | two runs on GitHub, both success (2026-12-14, 2026-12-15); latest run: frontend, backend (Python 3.12), audit, compose-smoke all success |
-| `/api/v1/system/ready` through nginx | `curl` step in `compose-smoke` returned success |
-| P2-T7b Compose startup | **user-reported** (2026-12-19) plus the CI evidence above |
+| P2-T9 CI | GitHub Actions runs 49297903372 (2026-12-14) and 49521776835 (2026-12-15) succeeded. Later runs also succeeded: 50535464390, 50621900555, 50633456160 (pull_request) and 50637349397 (push to `main` @ `b049fcf`); jobs frontend, backend (Python 3.12), audit, compose-smoke all success (`audit` is advisory). These run on GitHub-hosted runners with `.env.example` defaults; they do **not** verify the Ubuntu deployment, a real `.env`, or HTTPS |
+| `/api/v1/system/ready` through nginx (CI runner only) | `curl` step in `compose-smoke` returned success on a GitHub-hosted runner, not on the user's server |
+| P2-T7b Compose startup | **user-reported** (2026-12-19): the Docker Compose deployment on the Ubuntu server, served by nginx on port 8080 over **plain HTTP**, is user-reported (outputs not seen by me), plus the CI-runner evidence above |
 
 ## Unverified or only reported
 
@@ -26,7 +26,7 @@ Last updated: **2026-12-19** · Audit of GitHub `main` @ `c9b7128`, Phase 3 (Bac
 - The dev-override Compose command in the README (`-f docker-compose.dev.yml`) was not individually confirmed.
 - Proxy-header / real-client-IP behaviour on your server (relevant to BC-T2/T7, D-028).
 
-## BC-T1 results (2026-12-19, sandbox, review branch only)
+## BC-T1 results (2026-12-19/20, sandbox; merged to `main` as `b049fcf`)
 
 | Check | Result |
 |---|---|
@@ -36,28 +36,29 @@ Last updated: **2026-12-19** · Audit of GitHub `main` @ `c9b7128`, Phase 3 (Bac
 | `mypy backend/app ml/netsentinel_ml traffic/netsentinel_traffic tests` | no issues, 37 files |
 | `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |
 | `docker compose config -q` (base, dev, prod) | valid; `COOKIE_SECURE` is `"false"`, `TRUSTED_PROXY_CIDRS` is `""` |
-| **Not run / unverified** | Docker image build with the new requirements (no Docker daemon in the sandbox); GitHub Actions on the branch; startup with your real `.env` (never read); `npm audit` (frontend unchanged, not re-run) |
+| **Docker / CI** | Docker image builds with the new requirements **were performed successfully by GitHub Actions compose-smoke** (runs listed above). The sandbox itself has **no Docker daemon**, so no image build or container start ran in the sandbox; only `docker compose config -q` ran there |
+| **Not run / unverified** | startup with your real `.env` (never read); a Docker deployment on your Ubuntu server with the new code; HTTPS; `npm audit` in the sandbox (frontend unchanged, not re-run) |
 
-BC-T1 review follow-up (PR #1 review): `AUTH_RATE_LIMIT` now uses full-string validation (trailing newline rejected); `TRUSTED_PROXY_CIDRS` rejects host bits and networks broader than IPv4 /8 or IPv6 /16; `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` are passed through Compose and documented in `.env.example`. Sandbox checks re-run: ruff, ruff format, mypy, pip-audit, and base/dev/prod `docker compose config -q` all clean. GitHub Actions (pull_request, PR #1 draft, unmerged): run 50535464390 on `3b8dae5` and run 50621900555 on `0f2fe45` both **success** (frontend, backend, audit, compose-smoke; `audit` is advisory). CI for later documentation-only commits is recorded in the PR.
+BC-T1 review follow-up (PR #1 review): `AUTH_RATE_LIMIT` now uses full-string validation (trailing newline rejected); `TRUSTED_PROXY_CIDRS` rejects host bits and networks broader than IPv4 /8 or IPv6 /16; `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` are passed through Compose and documented in `.env.example`. Sandbox checks re-run: ruff, ruff format, mypy, pip-audit, and base/dev/prod `docker compose config -q` all clean. GitHub Actions: pull_request runs 50535464390 (`3b8dae5`), 50621900555 (`0f2fe45`) and 50633456160 (`e510c4a`), and the push run 50637349397 on `main` @ `b049fcf`, all **success** (frontend, backend, audit, compose-smoke; `audit` is advisory).
 
 ## Open issues found by the audit
 
 | # | Issue | State |
 |---|---|---|
-| 1 | **`LICENSE` on `main` has unresolved merge-conflict markers** (placeholder + MIT "Copyright (c) 2026 mmdr"); contradicts accepted D-018 | User decided: placeholder, no MIT. **Fixed on the review branch only; `main` is unchanged until merged** |
+| 1 | **`LICENSE` on `main` has unresolved merge-conflict markers** (placeholder + MIT "Copyright (c) 2026 mmdr"); contradicts accepted D-018 | User decided: placeholder, no MIT. **Fixed on `main` since `b049fcf`** (checked 2026-12-20: 0 conflict markers, 0 MIT text) |
 | 2 | `docker/backend.Dockerfile` changed in `c9b7128` (system trust store) without a decision record | Recorded as D-026; **kept Proposed by the user, change not to be modified**, reason unconfirmed; CI build passed |
 | 3 | Alert design references tables that do not exist, lacks IP columns, sorts severity as text | D-025 (Accepted); BC-T10 |
 | 4 | FastAPI ignores unknown query parameters (design says 422) | planned in BC-T2 |
 | 5 | Backend started without `--proxy-headers`; per-IP rate limits would be shared by all users behind nginx | D-028 (Accepted; CIDR verification on the Ubuntu deployment pending); BC-T2/T15 |
-| 6 | `Secure` refresh cookie does not work over plain HTTP; the verified deployment is HTTP on :8080 | D-024 revised: `COOKIE_SECURE` defaults to false; HTTPS must be verified before enabling; plain-HTTP traffic is unencrypted (documented risk) |
+| 6 | `Secure` refresh cookie does not work over plain HTTP; the deployment (user-reported) is HTTP on :8080 and has not been verified by me | D-024 revised: `COOKIE_SECURE` defaults to false; HTTPS must be verified before enabling; plain-HTTP traffic is unencrypted (documented risk) |
 
 Carried over: Python dependencies are version ranges, not a lockfile; `pytest` shows a Starlette `httpx` deprecation warning. Resolved since the last update: the Python 3.12 path is now exercised by CI.
 
 ## Blockers / needs from the user
 
-1. Review the **BC-T1** implementation on the review branch; BC-T2 does not start until you say so.
+1. Review the documentation-sync branch `bc-t2-api-plumbing`; BC-T2 implementation does not start until you say so.
 2. Tell me why the trust-store change (D-026) was needed, so it can be confirmed.
-3. Decide when to merge the review branch (LICENSE fix, plan, tracking updates) into `main`.
+3. Confirm the README dev-override Compose command (`-f docker-compose.dev.yml`) so P2-T11 can close.
 4. HTTPS: not verified. Required before production authentication is exposed to public users and before `COOKIE_SECURE=true` (D-024).
 5. Datasets (CICIDS2017, UNSW-NB15): still unconfirmed; needed only for the later ML phase.
 

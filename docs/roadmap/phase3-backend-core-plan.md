@@ -1,8 +1,8 @@
 # Phase 3 — Backend Core: Audit and Implementation Plan
 
-Status: **Plan. Only BC-T1 is implemented, on the unmerged review branch (PR #1, draft); BC-T2…BC-T15 are not started.** Date: 2026-12-19 (status lines updated 2026-12-20).
-Audited revision: GitHub `nikkhoo/NetSentinel-AI` `main` @ `c9b7128` (2026-12-15).
-Decisions referenced are in [`/DECISIONS.md`](../../DECISIONS.md). Decision statuses as in `DECISIONS.md` (user, 2026-12-19): **Accepted:** D-023; D-024 (with modification: authentication must not be exposed to public users over plain HTTP, HTTPS verified before production authentication); D-025; D-027; D-029; D-028 (accepted, **trusted-proxy CIDR verification on the Ubuntu deployment pending**). **Proposed:** D-026 (kept Proposed; trust-store change must not be modified; reason unconfirmed). Review branch: `review/phase3-backend-core-plan`.
+Status: **Plan. Only BC-T1 is implemented (merged to `main` via PR #1, squash commit `b049fcf`, 2026-12-20); BC-T2…BC-T15 are not started.** Date: 2026-12-19 (status lines updated 2026-12-20).
+Audited revision: GitHub `nikkhoo/NetSentinel-AI` `main` @ `c9b7128` (2026-12-15); the findings below describe that revision, not the current `main`.
+Decisions referenced are in [`/DECISIONS.md`](../../DECISIONS.md). Decision statuses as in `DECISIONS.md` (user, 2026-12-19): **Accepted:** D-023; D-024 (with modification: authentication must not be exposed to public users over plain HTTP, HTTPS verified before production authentication); D-025; D-027; D-029; D-028 (accepted, **trusted-proxy CIDR verification on the Ubuntu deployment pending**). **Proposed:** D-026 (kept Proposed; trust-store change must not be modified; reason unconfirmed). Plan and BC-T1 were reviewed on branch `review/phase3-backend-core-plan` and merged by PR #1.
 
 Scope per user directive (2026-12-19): authentication, RBAC, user management, alerts, filtering/pagination/status,
 dashboard and system endpoints, validation/security, migrations, tests. **Out of scope:** ML, PCAP/flow processing,
@@ -26,7 +26,7 @@ the suite; queried GitHub Actions. No `.env` was read or printed.
 | Tables: `roles, users, refresh_tokens, audit_logs, system_events, app_settings` | migration + constraint tests |
 | Import-boundary and repo-hygiene tests | `tests/` (6 tests) |
 | Docker images build; stack healthy; `/system/ready` 200 through nginx | **GitHub Actions run 49521776835 (2026-12-15): all 4 jobs success** (`compose-smoke` verified by me via `gh`); also user-reported local deployment |
-| Re-run today on the GitHub clone | `pytest` 33 passed / 0 skipped (local PostgreSQL 16); `ruff check` + `ruff format --check` clean |
+| Re-run on the GitHub clone at audit time (`c9b7128`; the suite is now 80 passed with PostgreSQL after BC-T1) | `pytest` 33 passed / 0 skipped (local PostgreSQL 16); `ruff check` + `ruff format --check` clean |
 
 ### 1.2 Present but unused (tables or empty packages, no behaviour)
 
@@ -54,7 +54,7 @@ the suite; queried GitHub Actions. No `.env` was read or printed.
 | F7 | Sorting by `severity` as text is alphabetical (`critical < high < informational …`) | Wrong order | D-025: generated `severity_rank` column |
 | F8 | FastAPI **ignores unknown query parameters** by default; design says reject with 422 | Typos silently return unfiltered data | Strict-query dependency (BC-T2) |
 | F9 | Behind nginx every client has the proxy's IP; uvicorn is started without `--proxy-headers` | Per-IP rate limiting would throttle **all users together**; audit IPs would be wrong | D-028; verification needed on the real deployment |
-| F10 | Refresh cookie with `Secure` is dropped by browsers over plain HTTP; the verified deployment is HTTP on port 8080 and HTTPS is not verified | Enabling `Secure` now would silently break session refresh | D-024 (revised): `COOKIE_SECURE` defaults to **false** everywhere; HTTPS must be verified before it is enabled in production; startup WARNING in production while false (BC-T7); documented in `docs/deployment/cookies-and-https.md` (BC-T1) |
+| F10 | Refresh cookie with `Secure` is dropped by browsers over plain HTTP; the Ubuntu deployment on port 8080 over plain HTTP is **user-reported and has not been independently verified by me**, and HTTPS is not verified | Enabling `Secure` now would silently break session refresh | D-024 (revised): `COOKIE_SECURE` defaults to **false** everywhere; HTTPS must be verified before it is enabled in production; startup WARNING in production while false (BC-T7); documented in `docs/deployment/cookies-and-https.md` (BC-T1) |
 | F11 | Role claims in a JWT go stale (demoted or deactivated user keeps access up to 15 min) | RBAC lag | D-024: token carries only `sub`; user and role are loaded from the DB on every request |
 | F12 | Failed-login and denied-access audit rows must persist although the request returns an error | Audit row lost on rollback | Audit writer commits in its own short transaction (BC-T5) |
 | F13 | Dashboard design lists flow/model metrics that have no data source yet | Risk of fake zeros | D-029: do not register endpoints without a real data source; nullable fields where the endpoint is real but one field is not |
@@ -127,7 +127,7 @@ the phase goal, P2 optional.
 - **Security:** validators reject `ACCESS_TOKEN_MINUTES > 60`, `PASSWORD_MIN_LENGTH < 12`, malformed `AUTH_RATE_LIMIT`, and `TRUSTED_PROXY_CIDRS` entries that are invalid, have host bits set, or are too broad (IPv4 broader than /8, IPv6 broader than /16; so `/0` is rejected); the JWT signing key is `SECRET_KEY` (already required, ≥ 32 chars, placeholder-checked).
 - **Tests:** extend `test_config.py` (defaults, bounds, `COOKIE_SECURE` default per environment); `pip-audit` on the new set.
 - **Acceptance:** app still starts with the existing `.env`; `make check` passes; `pip-audit` clean or findings triaged; CI green.
-- **Status (2026-12-20):** implemented on the review branch (commits `3b8dae5` and follow-up `0f2fe45`); sandbox checks and CI on both commits passed (see `PROJECT_STATUS.md`). **Not verified:** startup with the user's real `.env`, HTTPS, proxy CIDRs on the Ubuntu server.
+- **Status (2026-12-20):** implemented (commits `3b8dae5` and follow-up `0f2fe45`) and squash-merged to `main` as `b049fcf` (PR #1); sandbox checks and CI on the PR commits and on `main` passed (see `PROJECT_STATUS.md`). **Not verified:** startup with the user's real `.env`, HTTPS, proxy CIDRs on the Ubuntu server.
 
 ### BC-T2 — API plumbing (P0)
 - **Depends on:** BC-T1.
@@ -136,7 +136,7 @@ the phase goal, P2 optional.
 - **Behaviour:** `page` ≥ 1, `page_size` 1–200 default 50; response `{items,total,page,page_size}`; unknown query params → 422 listing the offending names; invalid sort field → 422; request body over limit → 413 problem+json; client IP taken from `X-Forwarded-For` only when the direct peer is in `TRUSTED_PROXY_CIDRS` (D-028).
 - **Security:** spoofed `X-Forwarded-For` from an untrusted peer is ignored; limiter errors never reveal other users' keys.
 - **Tests:** unit tests on a probe app: pagination bounds, unknown param rejection, oversized body, XFF trusted/untrusted, 429 shape and header.
-- **Acceptance:** all new tests pass; existing 33 still pass.
+- **Acceptance:** all new tests pass; the existing suite still passes (baseline on `main` @ `b049fcf`: **80 passed, 0 skipped** with PostgreSQL 16 in the sandbox; 74 passed, 6 skipped without a database).
 
 ### BC-T3 — Password and token primitives (P0)
 - **Depends on:** BC-T1.
@@ -303,7 +303,7 @@ skipped; time-dependent behaviour (lockout, token expiry) uses an injectable clo
 |---|---|
 | **Verified** | everything in §1.1 |
 | **User-reported, not independently seen** | local Docker deployment and "healthy" results; the per-step results of `docs/deployment/verification.md` §4–7 (persistence, failure behaviour, production profile, backup/restore) were not provided |
-| **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the verified deployment is HTTP on port 8080, user-confirmed 2026-12-19); proxy-header behaviour on your server |
-| **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on the review branch; BC-T2 waits for the user's go-ahead |
-| **Implemented, unmerged** | BC-T1 on the review branch (PR #1, draft) |
+| **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the Ubuntu HTTP deployment on port 8080 is user-reported 2026-12-19 and not independently verified); proxy-header behaviour on your server |
+| **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on `main` (`b049fcf`); BC-T2 waits for the user's review of the documentation-sync branch |
+| **Implemented, merged** | BC-T1 (PR #1, `b049fcf`; CI success) |
 | **Not started** | BC-T2…BC-T15 |
