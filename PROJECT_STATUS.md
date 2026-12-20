@@ -5,7 +5,7 @@ Last updated: **2026-12-20** · GitHub `main` @ `b049fcf` (PR #1 squash-merged 2
 ## Current phase
 
 - **Phase 2 — Project Foundation: 11 of 12 tasks verified; T11 open** (the `LICENSE` conflict is fixed on `main` since `b049fcf`; T11 stays open only because the README dev-override Compose command was not individually confirmed).
-- **Phase 3 (Backend Core, "BC"): BC-T1 implemented and merged to `main` via PR #1 (`b049fcf`); BC-T2…T15 not started.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
+- **Phase 3 (Backend Core, "BC"): BC-T1 implemented and merged to `main` via PR #1 (`b049fcf`); BC-T2 implemented on branch `bc-t2-implementation` (not merged, no PR, awaiting your review); BC-T3…T15 not started.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
 - The ML pipeline (original Phase 3, now "Phase 3-ML") has not started and is deferred.
 
 ## Verified
@@ -24,7 +24,23 @@ Last updated: **2026-12-20** · GitHub `main` @ `b049fcf` (PR #1 squash-merged 2
 - **Not individually confirmed:** `docs/deployment/verification.md` §3.x–§7 (persistence across restart, behaviour with the DB stopped, production profile, backup/restore drill).
 - `pre-commit` hooks have never been executed.
 - The dev-override Compose command in the README (`-f docker-compose.dev.yml`) was not individually confirmed.
-- Proxy-header / real-client-IP behaviour on your server (relevant to BC-T2/T7, D-028).
+- Proxy-header / real-client-IP behaviour on your server (relevant to BC-T7/T15, D-028). BC-T2 implements the resolution logic and tests it in-process only.
+
+## BC-T2 results (2026-12-20, sandbox, branch `bc-t2-implementation`, not merged)
+
+Starting point: `main` @ `09e5a2e`. New: `app/api/deps.py`, `app/schemas/common.py`, `app/core/{body_limit,ratelimit,client_ip}.py`, `app/main.py` wiring, `backend/tests/test_api_plumbing.py` (63 tests). No new dependency, migration, route, Docker/Compose or `.env` change; `errors.py` already had the 409/413/429 titles and is unchanged.
+
+| Check | Result |
+|---|---|
+| `pytest` with local PostgreSQL 16 | **143 passed, 0 skipped** (baseline 80 + 63 new) |
+| `pytest` without a database | 137 passed, **6 skipped** (baseline 74 + 63 new; skipped is not passed) |
+| import-boundary and repo-hygiene tests | 6 passed |
+| `ruff check`, `ruff format --check` | clean |
+| `mypy` (strict, 42 files) | no issues |
+| `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |
+| `docker compose config -q` (base, dev, prod) | valid (Compose files unchanged) |
+| Loopback uvicorn smoke (sandbox, no external traffic) | small JSON 200; oversized JSON 413 problem+json by Content-Length and chunked; large `text/plain` not limited; health 200 |
+| **Not run / unverified** | GitHub Actions (a push to this branch does not trigger CI; no PR opened); the Docker image and a deployment on your server; the real `X-Forwarded-For` path through nginx and `TRUSTED_PROXY_CIDRS` on Ubuntu (D-028 still pending); startup with your real `.env`; unknown-query-parameter rejection and rate limiting are **not yet applied to any real route** (opt-in building blocks for BC-T3+) |
 
 ## BC-T1 results (2026-12-19/20, sandbox; merged to `main` as `b049fcf`)
 
@@ -48,15 +64,15 @@ BC-T1 review follow-up (PR #1 review): `AUTH_RATE_LIMIT` now uses full-string va
 | 1 | **`LICENSE` on `main` has unresolved merge-conflict markers** (placeholder + MIT "Copyright (c) 2026 mmdr"); contradicts accepted D-018 | User decided: placeholder, no MIT. **Fixed on `main` since `b049fcf`** (checked 2026-12-20: 0 conflict markers, 0 MIT text) |
 | 2 | `docker/backend.Dockerfile` changed in `c9b7128` (system trust store) without a decision record | Recorded as D-026; **kept Proposed by the user, change not to be modified**, reason unconfirmed; CI build passed |
 | 3 | Alert design references tables that do not exist, lacks IP columns, sorts severity as text | D-025 (Accepted); BC-T10 |
-| 4 | FastAPI ignores unknown query parameters (design says 422) | planned in BC-T2 |
-| 5 | Backend started without `--proxy-headers`; per-IP rate limits would be shared by all users behind nginx | D-028 (Accepted; CIDR verification on the Ubuntu deployment pending); BC-T2/T15 |
+| 4 | FastAPI ignores unknown query parameters (design says 422) | `reject_unknown_query_params` dependency implemented and tested in BC-T2 on probe routes; **opt-in**, so it protects a route only once later tasks attach it (existing health/ready routes stay lenient) |
+| 5 | Backend started without `--proxy-headers`; per-IP rate limits would be shared by all users behind nginx | D-028 (Accepted; CIDR verification on the Ubuntu deployment pending); BC-T2 added the trusted-proxy client-IP logic and a per-IP limiter key (in-process tests only); the Dockerfile `--proxy-headers` change is still BC-T15 |
 | 6 | `Secure` refresh cookie does not work over plain HTTP; the deployment (user-reported) is HTTP on :8080 and has not been verified by me | D-024 revised: `COOKIE_SECURE` defaults to false; HTTPS must be verified before enabling; plain-HTTP traffic is unencrypted (documented risk) |
 
 Carried over: Python dependencies are version ranges, not a lockfile; `pytest` shows a Starlette `httpx` deprecation warning. Resolved since the last update: the Python 3.12 path is now exercised by CI.
 
 ## Blockers / needs from the user
 
-1. Review the documentation-sync branch `bc-t2-api-plumbing`; BC-T2 implementation does not start until you say so.
+1. Review BC-T2 on branch `bc-t2-implementation`; BC-T3 does not start until you say so.
 2. Tell me why the trust-store change (D-026) was needed, so it can be confirmed.
 3. Confirm the README dev-override Compose command (`-f docker-compose.dev.yml`) so P2-T11 can close.
 4. HTTPS: not verified. Required before production authentication is exposed to public users and before `COOKIE_SECURE=true` (D-024).
@@ -74,6 +90,6 @@ Carried over: Python dependencies are version ranges, not a lockfile; `pytest` s
 | File | State |
 |---|---|
 | PROJECT_STATUS.md | current (this update) |
-| ROADMAP.md | Phase 2: 11 checked, T11 open; Phase 3 (BC): BC-T1 checked (branch only), 14 unchecked; ML phase relabelled 3-ML |
+| ROADMAP.md | Phase 2: 11 checked, T11 open; Phase 3 (BC): BC-T1 and BC-T2 checked (BC-T2 on an unmerged branch), 13 unchecked; ML phase relabelled 3-ML |
 | DECISIONS.md | D-001…D-029; D-023, D-024 (modified), D-025, D-027, D-028, D-029 Accepted; D-026 Proposed |
 | EXPERIMENT_LOG.md | **unchanged: 0 experiments executed**, 12 planned, all NOT EXECUTED |
