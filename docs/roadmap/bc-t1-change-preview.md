@@ -9,6 +9,8 @@
 
 The sections below are the preview **as it was approved**; they are kept for the record and describe the state before implementation.
 
+**Note on wording:** the diff content below is unchanged historical material. Its test comment "plain HTTP is the only verified deployment (D-024)" (also present in `backend/tests/test_config.py`) describes the status at the time of the preview: the HTTP deployment on port 8080 is **user-reported** and was not independently verified by me. It is not independent verification of any deployment.
+
 ---
 
 Status: **approved by the user on 2026-12-19 and since implemented and merged to `main` (`b049fcf`)** (the text below is the preview as approved; results are in `PROJECT_STATUS.md`). The proposed `cookies-and-https.md` was extended with a one-paragraph D-024 policy (no public authentication over plain HTTP).

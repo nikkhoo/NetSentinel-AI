@@ -54,7 +54,7 @@ the suite; queried GitHub Actions. No `.env` was read or printed.
 | F7 | Sorting by `severity` as text is alphabetical (`critical < high < informational …`) | Wrong order | D-025: generated `severity_rank` column |
 | F8 | FastAPI **ignores unknown query parameters** by default; design says reject with 422 | Typos silently return unfiltered data | Strict-query dependency (BC-T2) |
 | F9 | Behind nginx every client has the proxy's IP; uvicorn is started without `--proxy-headers` | Per-IP rate limiting would throttle **all users together**; audit IPs would be wrong | D-028; verification needed on the real deployment |
-| F10 | Refresh cookie with `Secure` is dropped by browsers over plain HTTP; the verified deployment is HTTP on port 8080 and HTTPS is not verified | Enabling `Secure` now would silently break session refresh | D-024 (revised): `COOKIE_SECURE` defaults to **false** everywhere; HTTPS must be verified before it is enabled in production; startup WARNING in production while false (BC-T7); documented in `docs/deployment/cookies-and-https.md` (BC-T1) |
+| F10 | Refresh cookie with `Secure` is dropped by browsers over plain HTTP; the Ubuntu deployment on port 8080 over plain HTTP is **user-reported and has not been independently verified by me**, and HTTPS is not verified | Enabling `Secure` now would silently break session refresh | D-024 (revised): `COOKIE_SECURE` defaults to **false** everywhere; HTTPS must be verified before it is enabled in production; startup WARNING in production while false (BC-T7); documented in `docs/deployment/cookies-and-https.md` (BC-T1) |
 | F11 | Role claims in a JWT go stale (demoted or deactivated user keeps access up to 15 min) | RBAC lag | D-024: token carries only `sub`; user and role are loaded from the DB on every request |
 | F12 | Failed-login and denied-access audit rows must persist although the request returns an error | Audit row lost on rollback | Audit writer commits in its own short transaction (BC-T5) |
 | F13 | Dashboard design lists flow/model metrics that have no data source yet | Risk of fake zeros | D-029: do not register endpoints without a real data source; nullable fields where the endpoint is real but one field is not |
@@ -303,7 +303,7 @@ skipped; time-dependent behaviour (lockout, token expiry) uses an injectable clo
 |---|---|
 | **Verified** | everything in §1.1 |
 | **User-reported, not independently seen** | local Docker deployment and "healthy" results; the per-step results of `docs/deployment/verification.md` §4–7 (persistence, failure behaviour, production profile, backup/restore) were not provided |
-| **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the verified deployment is HTTP on port 8080, user-confirmed 2026-12-19); proxy-header behaviour on your server |
+| **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the Ubuntu HTTP deployment on port 8080 is user-reported 2026-12-19 and not independently verified); proxy-header behaviour on your server |
 | **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on `main` (`b049fcf`); BC-T2 waits for the user's review of the documentation-sync branch |
 | **Implemented, merged** | BC-T1 (PR #1, `b049fcf`; CI success) |
 | **Not started** | BC-T2…BC-T15 |
