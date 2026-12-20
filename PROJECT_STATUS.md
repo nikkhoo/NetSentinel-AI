@@ -30,13 +30,15 @@ Last updated: **2026-12-19** · Audit of GitHub `main` @ `c9b7128`, Phase 3 (Bac
 
 | Check | Result |
 |---|---|
-| `pytest` with local PostgreSQL 16 | **60 passed, 0 skipped** |
-| `pytest` without a database | 54 passed, **6 skipped** (DB tests; skipped is not passed) |
+| `pytest` with local PostgreSQL 16 | **80 passed, 0 skipped** (after the review follow-up; the first BC-T1 commit had 60) |
+| `pytest` without a database | 74 passed, **6 skipped** (DB tests; skipped is not passed) |
 | `ruff check`, `ruff format --check` | clean |
 | `mypy backend/app ml/netsentinel_ml traffic/netsentinel_traffic tests` | no issues, 37 files |
 | `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |
 | `docker compose config -q` (base, dev, prod) | valid; `COOKIE_SECURE` is `"false"`, `TRUSTED_PROXY_CIDRS` is `""` |
 | **Not run / unverified** | Docker image build with the new requirements (no Docker daemon in the sandbox); GitHub Actions on the branch; startup with your real `.env` (never read); `npm audit` (frontend unchanged, not re-run) |
+
+BC-T1 review follow-up (PR #1 review): `AUTH_RATE_LIMIT` now uses full-string validation (trailing newline rejected); `TRUSTED_PROXY_CIDRS` rejects host bits and networks broader than IPv4 /8 or IPv6 /16; `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` are passed through Compose and documented in `.env.example`. Sandbox checks re-run: ruff, ruff format, mypy, pip-audit, and base/dev/prod `docker compose config -q` all clean. CI status for the follow-up commit is recorded in the PR, not here.
 
 ## Open issues found by the audit
 

@@ -9,6 +9,9 @@ pre-release; nothing here is a stable API.
 - Dependencies for authentication and hardening: argon2-cffi, PyJWT, slowapi, email-validator (not yet imported).
 - Optional authentication/limit settings with safe defaults; `COOKIE_SECURE` defaults to false (HTTP deployment).
 - `docs/deployment/cookies-and-https.md`.
+- Review fixes: `AUTH_RATE_LIMIT` uses full-string validation; `TRUSTED_PROXY_CIDRS` rejects host bits and overly broad
+  networks (IPv4 broader than /8, IPv6 broader than /16); `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` reach the
+  backend container through Compose.
 
 ### Added (Phase 2 - foundation)
 - Backend skeleton: environment-based configuration that fails fast, structured JSON logging with request IDs,

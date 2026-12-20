@@ -87,7 +87,22 @@ def test_out_of_range_auth_settings_are_rejected(field: str, value: int) -> None
         _settings(**{field: value})
 
 
-@pytest.mark.parametrize("value", ["5", "5/minutes", "0/minute", "abc", "5/ minute", "5/minute;x"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "5",
+        "5/minutes",
+        "0/minute",
+        "abc",
+        "5/ minute",
+        "5/minute;x",
+        "5/minute\n",
+        "\n5/minute",
+        " 5/minute",
+        "5/minute ",
+        "1000000/minute",
+    ],
+)
 def test_malformed_rate_limit_is_rejected(value: str) -> None:
     with pytest.raises(ValidationError):
         _settings(auth_rate_limit=value)
@@ -98,12 +113,43 @@ def test_valid_rate_limit_is_accepted(value: str) -> None:
     assert _settings(auth_rate_limit=value).auth_rate_limit == value
 
 
-def test_trusted_proxy_cidrs_parsed_and_normalised() -> None:
-    s = _settings(trusted_proxy_cidrs="10.0.0.0/8, 172.18.0.5, fd00::/8")
-    assert s.trusted_proxy_cidrs == ["10.0.0.0/8", "172.18.0.5/32", "fd00::/8"]
+def test_trusted_proxy_cidrs_valid_networks_are_accepted() -> None:
+    s = _settings(trusted_proxy_cidrs="10.0.0.0/8, 172.18.0.0/16, 172.18.0.5, fd00::/16, fd12:3456::/32, ::1")
+    assert s.trusted_proxy_cidrs == [
+        "10.0.0.0/8",
+        "172.18.0.0/16",
+        "172.18.0.5/32",
+        "fd00::/16",
+        "fd12:3456::/32",
+        "::1/128",
+    ]
 
 
-@pytest.mark.parametrize("value", ["0.0.0.0/0", "::/0", "not-an-ip", "10.0.0.0/33"])
-def test_trusted_proxy_cidrs_reject_invalid_or_match_all(value: str) -> None:
+def test_trusted_proxy_cidrs_empty_means_trust_none() -> None:
+    assert _settings(trusted_proxy_cidrs="").trusted_proxy_cidrs == []
+    assert _settings(trusted_proxy_cidrs=" , ").trusted_proxy_cidrs == []
+
+
+@pytest.mark.parametrize("value", ["10.0.0.5/8", "172.18.0.1/16", "fd00::1/16", "172.18.0.5/24"])
+def test_trusted_proxy_cidrs_reject_host_bits_instead_of_normalising(value: str) -> None:
     with pytest.raises(ValidationError):
         _settings(trusted_proxy_cidrs=value)
+
+
+@pytest.mark.parametrize("value", ["not-an-ip", "10.0.0.0/33", "fd00::/129", "10.0.0.0/", "10.0.0/8"])
+def test_trusted_proxy_cidrs_reject_invalid_syntax(value: str) -> None:
+    with pytest.raises(ValidationError):
+        _settings(trusted_proxy_cidrs=value)
+
+
+@pytest.mark.parametrize(
+    "value", ["0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "10.0.0.0/7", "::/8", "fd00::/15", "8000::/1"]
+)
+def test_trusted_proxy_cidrs_reject_overly_broad_networks(value: str) -> None:
+    with pytest.raises(ValidationError):
+        _settings(trusted_proxy_cidrs=value)
+
+
+def test_one_bad_entry_rejects_the_whole_list() -> None:
+    with pytest.raises(ValidationError):
+        _settings(trusted_proxy_cidrs="172.18.0.0/16, 0.0.0.0/0")

@@ -14,10 +14,14 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 # Repository-root .env (local development). Absent inside containers, where variables are injected.
 _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
-# slowapi/limits syntax subset we allow, e.g. "5/minute".
-_RATE_LIMIT = re.compile(r"^[1-9][0-9]{0,5}/(second|minute|hour|day)$")
+# slowapi/limits syntax subset we allow, e.g. "5/minute". Use fullmatch: `$` accepts a trailing newline.
+_RATE_LIMIT = re.compile(r"[1-9][0-9]{0,5}/(second|minute|hour|day)")
 
 # Values that must never be accepted as a real secret (they appear in docs/examples).
+# Broadest network a trusted-proxy entry may describe. A trusted proxy list is a security boundary: anything
+# wider than this is almost certainly a mistake and would let outside hosts spoof X-Forwarded-For (D-028).
+_MIN_PROXY_PREFIX = {4: 8, 6: 16}
+
 _PLACEHOLDER_MARKERS = ("changeme", "change-me", "change_me", "replace", "example", "secret", "xxx")
 
 
@@ -83,7 +87,7 @@ class Settings(BaseSettings):
     @field_validator("auth_rate_limit")
     @classmethod
     def _valid_rate_limit(cls, value: str) -> str:
-        if not _RATE_LIMIT.match(value):
+        if not _RATE_LIMIT.fullmatch(value):
             raise ValueError("AUTH_RATE_LIMIT must look like '5/minute' (second|minute|hour|day)")
         return value
 
@@ -100,11 +104,18 @@ class Settings(BaseSettings):
         normalised: list[str] = []
         for item in value:
             try:
-                network = ipaddress.ip_network(item, strict=False)
+                network = ipaddress.ip_network(item, strict=True)
             except ValueError as exc:
-                raise ValueError(f"TRUSTED_PROXY_CIDRS has an invalid entry: {item!r}") from exc
-            if network.prefixlen == 0:
-                raise ValueError("TRUSTED_PROXY_CIDRS must not trust every address (/0)")
+                # Includes entries with host bits set (e.g. 10.0.0.5/8), which are rejected, not normalised.
+                raise ValueError(
+                    f"TRUSTED_PROXY_CIDRS has an invalid entry (bad syntax or host bits set): {item!r}"
+                ) from exc
+            minimum = _MIN_PROXY_PREFIX[network.version]
+            if network.prefixlen < minimum:
+                raise ValueError(
+                    f"TRUSTED_PROXY_CIDRS entry {item!r} is too broad: IPv{network.version} networks must be "
+                    f"/{minimum} or narrower"
+                )
             normalised.append(str(network))
         return normalised
 
