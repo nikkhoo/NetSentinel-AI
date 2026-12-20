@@ -166,6 +166,7 @@ by default, with no objection recorded); none is `Verified` yet.
 - **Date:** 2026-12-13 · **Status:** Accepted (user answer to Q3)
 - **Decision:** `LICENSE` contains the placeholder text; no open-source licence is granted. Revisit when the user decides.
 - **Consequences:** Third-party contributions cannot be accepted until a licence is chosen. Dependencies keep their own licences.
+- **Reaffirmed 2026-12-19:** the user confirmed the placeholder and rejected MIT. The `LICENSE` file on `main` had been corrupted by a merge (conflict markers plus a GitHub-generated MIT text); it is restored to the placeholder on review branch `review/phase3-backend-core-plan` (**not yet merged to `main`**).
 
 ## D-019 — Docker and PostgreSQL verification: prepared here, final run by the user
 - **Date:** 2026-12-13 · **Status:** Accepted (user answer to Q4)
@@ -195,6 +196,65 @@ by default, with no objection recorded); none is `Verified` yet.
 - **Consequences:** A plain `make test` without a server reports skips; the status files must state skip counts.
 - **Disadvantages:** Contributors must start a server to get full coverage.
 
+## D-023 — Execution order: backend core (Phase 3) before the ML pipeline
+- **Date:** 2026-12-19 · **Status:** Accepted (explicit user approval, 2026-12-19) · **Implementation:** none (execution order only)
+- **Context:** The roadmap's original Phase 3 is the ML pipeline and its backend work sat in Phase 5. The user directed that "Phase 3" is now backend core (auth, RBAC, users, alerts, dashboard) and that ML/PCAP work must not start in it. Datasets are still unavailable (D-017), so the ML pipeline cannot produce real results yet anyway.
+- **Decision:** Execute a new **Phase 3 (BC)** with task IDs `BC-T1…BC-T15` (plan: `docs/roadmap/phase3-backend-core-plan.md`). The original ML phase is relabelled **Phase 3-ML** and keeps its `P3-T*` IDs; original `P5-T1…T4, T6, T8, T9` are marked as moved to BC tasks. Other phases keep their numbers.
+- **Alternatives:** Renumber every later phase (breaks references in DECISIONS/EXPERIMENT_LOG/docs); keep backend in Phase 5 (contradicts directive).
+- **Reason:** Least disruptive way to honour the directive while keeping every historical ID valid.
+- **Consequences:** Two things are called "Phase 3" in conversation; the ROADMAP headings disambiguate (BC vs ML). Dashboard UI (P5-T10…T14) now follows a finished backend.
+- **Disadvantages:** Slightly irregular numbering.
+- **Order confirmed by the user:** backend core first, followed by the ML phase.
+
+## D-024 — Authentication token, cookie and CSRF details
+- **Date:** 2026-12-19 · **Status:** **Accepted with modification (user, 2026-12-19)** · **Implementation:** BC-T1 settings only (`COOKIE_SECURE`, token and lockout settings); token, cookie and CSRF logic not yet implemented (refines D-006)
+- **User modification:** the token and cookie design is kept, but authentication **must not be exposed to public users over plain HTTP**. HTTPS must be deployed and verified before production authentication is enabled. Documented in `docs/deployment/cookies-and-https.md`.
+- **Revision note (2026-12-19, after user review):** the first draft defaulted `Secure` cookies to on in production. The only verified deployment is nginx on port 8080 over **plain HTTP**, so the default is now **off in every environment** (below).
+- **Context:** D-006 fixed the overall scheme; implementation choices remain.
+- **Decision:** PyJWT HS256 signed with `SECRET_KEY`, algorithm pinned, required claims `sub, iat, exp, jti, iss, aud`; the token carries **only the user id** and the user and role are loaded from the database on every request, so deactivation and role changes apply immediately. Refresh token = 256-bit random value, stored as SHA-256, rotated on each use, reuse revokes the family. Cookie `ns_refresh`: `HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`, and `Secure` controlled by `COOKIE_SECURE`, which **defaults to `false` in every environment** because the only verified deployment is plain HTTP. **HTTPS must be deployed and verified before `COOKIE_SECURE=true` is set in production** (a `Secure` cookie is dropped by browsers over HTTP, which would silently break session refresh). While it is `false` and `ENVIRONMENT=production`, the backend logs a startup WARNING. CSRF guard on refresh: required custom header `X-Requested-With: netsentinel` plus an `Origin` check against the CORS allow-list. Generic 401 for every login failure; lockout after 5 failures for 15 minutes (configurable); password policy: 12–128 characters, no username/e-mail inside.
+- **Alternatives:** role claim inside the JWT (stale up to 15 min); python-jose (past CVEs); Redis-backed sessions; double-submit CSRF token.
+- **Reason:** Immediate revocation, small dependency surface, no extra service.
+- **Consequences:** One extra DB read per request; access tokens stay valid until expiry after logout (≤ 15 min, documented); over plain HTTP the login password, access token and refresh cookie travel **unencrypted**, so the current deployment is only acceptable on a trusted network or VPN until HTTPS is verified; this limitation is documented in `docs/deployment/cookies-and-https.md` (BC-T1) and the security docs (BC-T15).
+- **Disadvantages:** Concurrent refresh calls from the SPA can trigger reuse detection (frontend must single-flight); in-memory rate limiting is per process.
+
+## D-025 — Alerts schema amendments to the Phase 1 design
+- **Date:** 2026-12-19 · **Status:** **Accepted (user, 2026-12-19)** · **Implementation:** none yet (BC-T10)
+- **Context:** The audit found that the alert design references tables that do not exist yet (`traffic_flows`, `ingestion_jobs`, `model_versions`), lacks IP columns that the API filters on, and cannot sort severity correctly as text.
+- **Decision:** `security_alerts` gets denormalised `src_ip, dst_ip (inet), src_port, dst_port, protocol`, a generated `severity_rank smallint`, `data_origin` (`ingested|demo`), and **un-constrained** nullable link columns `flow_id, ingestion_job_id, model_version_id`; the FK constraints are added by the migrations that create those tables. `alert_activity` as designed. Dashboard `data_origin` becomes `none|ingested|demo|mixed`.
+- **Alternatives:** create stub parent tables now; rely on `evidence` JSONB only; omit link columns until later.
+- **Reason:** Keeps alerts self-contained after flow retention, filterable by IP, correctly ordered, and avoids stub tables.
+- **Consequences:** `docs/architecture/03-database-design.md` and `04-api-contracts.md` must be amended when implemented (BC-T15).
+- **Disadvantages:** Temporary lack of referential integrity on link columns.
+
+## D-026 — Backend image uses the system trust store (observed change)
+- **Date:** 2026-12-19 · **Status:** **Proposed (kept Proposed by the user, 2026-12-19; the trust-store change must not be removed or modified until its reason is confirmed)** (records a change already in the repo, commit `c9b7128`, 2026-12-15, "improve backend SSL certificate handling") · **Implementation checked:** yes, CI image build succeeded in GitHub Actions run 49521776835
+- **Decision (as found):** `docker/backend.Dockerfile` installs `ca-certificates` via apt and runs `pip install --use-feature=truststore`.
+- **Reason (inferred from the commit message, not confirmed):** package installation behind a TLS-intercepting proxy or custom CA.
+- **Consequences:** The image build uses the OS CA store; one extra apt layer. **Disadvantage:** `truststore` is a pip feature flag and could change in a future pip release.
+- **Open:** the author should confirm the reason and whether the apt layer must remain.
+
+## D-027 — RBAC through explicit permissions and a route-table test
+- **Date:** 2026-12-19 · **Status:** **Accepted (user, 2026-12-19)** · **Implementation:** none yet (BC-T6, BC-T12) (implements the accepted D-020)
+- **Decision:** Roles map to permission strings (`alerts:read`, `alerts:write`, `data:export`, `users:manage`, `system:admin`, …) in one module; routes declare the permission. `data:export` is held by admin and analyst only. A test introspects every registered route and fails if a non-public route has no auth dependency; a table-driven test asserts the role × endpoint matrix, including viewer → 403 on export with an audited `denied` row.
+- **Alternatives:** role checks inline in routes; a third-party RBAC library.
+- **Reason:** Single auditable source of truth; makes accidental public routes a test failure.
+- **Disadvantages:** Slightly more boilerplate than inline checks.
+
+## D-028 — Client IP and reverse-proxy trust
+- **Date:** 2026-12-19 · **Status:** **Accepted (user, 2026-12-19), subject to verification of the trusted-proxy CIDRs on the actual Ubuntu deployment** · **Implementation:** setting `TRUSTED_PROXY_CIDRS` only (BC-T1); header handling in BC-T2/BC-T15 · **Not verified on the real deployment**
+- **Context:** Behind nginx all requests appear to come from the proxy; the backend is started without `--proxy-headers`. Rate limiting and audit logs need the real client address.
+- **Decision:** Honour `X-Forwarded-For` only when the direct peer is inside `TRUSTED_PROXY_CIDRS` (empty by default); the Compose deployment sets it to the Compose network and uvicorn is started with `--proxy-headers` and a matching allow-list.
+- **Alternatives:** trust the header always (spoofable, defeats rate limits); ignore it (all users share one bucket).
+- **Consequences:** Must be documented and verified on the server; wrong CIDR silently degrades to proxy IPs.
+- **Disadvantages:** One more setting to get right.
+
+## D-029 — No endpoints without a real data source
+- **Date:** 2026-12-19 · **Status:** **Accepted (user, 2026-12-19)** · **Implementation:** none yet (BC-T13, BC-T14) (applies the standing rule "never fake functionality / never display fabricated metrics")
+- **Decision:** In Phase 3 (BC) dashboard and system routes that depend on flows, models, datasets or experiments are **not registered** (404) until those exist. Endpoints that are real but contain one unavailable field return `null` with an `available` flag rather than `0`. A clearly labelled demo seeder (`data_origin="demo"`, refuses to run in production) is optional (BC-T14).
+- **Alternatives:** stub endpoints returning zeros or sample numbers.
+- **Reason:** A zero looks like a measurement; a missing route is honest.
+- **Disadvantages:** The future frontend must tolerate absent endpoints and `null` fields (it needs empty states anyway).
+
 ## Resolved questions (Phase 1)
 
 | # | Question | Answer (2026-12-13) | Recorded in |
@@ -204,3 +264,16 @@ by default, with no objection recorded); none is `Verified` yet.
 | Q3 | Licence? | "All rights reserved, decision pending" | D-018 |
 | Q4 | Docker/PostgreSQL verification? | User will run later; prepare instructions; mark unverifiable items | D-019 |
 | Q5 | Viewer exports? | No; Admin and Analyst only | D-020 |
+
+## Resolved questions (Phase 3 planning, 2026-12-19)
+
+| Question | Answer | Recorded in |
+|---|---|---|
+| Licence file: placeholder or MIT? | Placeholder "All rights reserved - licence decision pending"; MIT rejected | D-018 (reaffirmed) |
+| Backend-core-first order? | Approved; ML phase follows | D-023 (Accepted) |
+| How is the server reached? | nginx on port 8080 over **HTTP** is the verified deployment; HTTPS is **not yet verified** | D-024 (revised) |
+| D-024 | Approved with modification: no public authentication over plain HTTP; HTTPS verified before production auth | D-024 (Accepted with modification) |
+| D-025, D-027, D-029 | Approved | Accepted |
+| D-026 | Keep Proposed; do not touch the trust-store change; reason unconfirmed | stays Proposed |
+| D-028 | Approved, subject to verifying trusted proxy CIDRs on the Ubuntu deployment | Accepted (verification pending) |
+| BC-T1 | Approved exactly as in `docs/roadmap/bc-t1-change-preview.md` | implemented on the review branch |

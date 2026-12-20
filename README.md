@@ -16,6 +16,7 @@ monitoring only.
 | Design | [`docs/architecture/`](docs/architecture/00-technical-design.md) |
 | ML experiment protocol | [`docs/academic/experiment_methodology.md`](docs/academic/experiment_methodology.md) |
 | **Verify Docker/PostgreSQL on your machine** | [`docs/deployment/verification.md`](docs/deployment/verification.md) |
+| Cookies and HTTPS (read before exposing login) | [`docs/deployment/cookies-and-https.md`](docs/deployment/cookies-and-https.md) |
 
 ## Quick start (local development, no Docker)
 Requirements: Python 3.11+ (3.12 recommended), Node 22, a PostgreSQL 16 server.

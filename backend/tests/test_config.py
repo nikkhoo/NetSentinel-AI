@@ -48,3 +48,108 @@ def test_docs_default_off_in_production_on_elsewhere() -> None:
     assert _settings(environment="production").api_docs_enabled is False
     assert _settings(environment="development").api_docs_enabled is True
     assert _settings(environment="production", docs_enabled=True).api_docs_enabled is True
+
+
+def test_auth_defaults_are_conservative_and_http_safe() -> None:
+    s = _settings()
+    assert s.cookie_secure is False  # plain HTTP is the only verified deployment (D-024)
+    assert (s.access_token_minutes, s.refresh_token_days) == (15, 7)
+    assert (s.login_max_failures, s.login_lock_minutes) == (5, 15)
+    assert s.auth_rate_limit == "5/minute"
+    assert s.password_min_length == 12
+    assert s.export_max_rows == 50_000
+    assert s.trusted_proxy_cidrs == []
+
+
+@pytest.mark.parametrize("environment", ["development", "test", "production"])
+def test_cookie_secure_defaults_to_false_in_every_environment(environment: str) -> None:
+    assert _settings(environment=environment).cookie_secure is False
+
+
+def test_cookie_secure_can_be_enabled_explicitly() -> None:
+    assert _settings(environment="production", cookie_secure=True).cookie_secure is True
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("access_token_minutes", 0),
+        ("access_token_minutes", 61),
+        ("refresh_token_days", 31),
+        ("password_min_length", 11),
+        ("login_max_failures", 2),
+        ("export_max_rows", 0),
+        ("max_json_body_bytes", 10),
+    ],
+)
+def test_out_of_range_auth_settings_are_rejected(field: str, value: int) -> None:
+    with pytest.raises(ValidationError):
+        _settings(**{field: value})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "5",
+        "5/minutes",
+        "0/minute",
+        "abc",
+        "5/ minute",
+        "5/minute;x",
+        "5/minute\n",
+        "\n5/minute",
+        " 5/minute",
+        "5/minute ",
+        "1000000/minute",
+    ],
+)
+def test_malformed_rate_limit_is_rejected(value: str) -> None:
+    with pytest.raises(ValidationError):
+        _settings(auth_rate_limit=value)
+
+
+@pytest.mark.parametrize("value", ["10/second", "100/hour", "1/day", "5/minute"])
+def test_valid_rate_limit_is_accepted(value: str) -> None:
+    assert _settings(auth_rate_limit=value).auth_rate_limit == value
+
+
+def test_trusted_proxy_cidrs_valid_networks_are_accepted() -> None:
+    s = _settings(trusted_proxy_cidrs="10.0.0.0/8, 172.18.0.0/16, 172.18.0.5, fd00::/16, fd12:3456::/32, ::1")
+    assert s.trusted_proxy_cidrs == [
+        "10.0.0.0/8",
+        "172.18.0.0/16",
+        "172.18.0.5/32",
+        "fd00::/16",
+        "fd12:3456::/32",
+        "::1/128",
+    ]
+
+
+def test_trusted_proxy_cidrs_empty_means_trust_none() -> None:
+    assert _settings(trusted_proxy_cidrs="").trusted_proxy_cidrs == []
+    assert _settings(trusted_proxy_cidrs=" , ").trusted_proxy_cidrs == []
+
+
+@pytest.mark.parametrize("value", ["10.0.0.5/8", "172.18.0.1/16", "fd00::1/16", "172.18.0.5/24"])
+def test_trusted_proxy_cidrs_reject_host_bits_instead_of_normalising(value: str) -> None:
+    with pytest.raises(ValidationError):
+        _settings(trusted_proxy_cidrs=value)
+
+
+@pytest.mark.parametrize("value", ["not-an-ip", "10.0.0.0/33", "fd00::/129", "10.0.0.0/", "10.0.0/8"])
+def test_trusted_proxy_cidrs_reject_invalid_syntax(value: str) -> None:
+    with pytest.raises(ValidationError):
+        _settings(trusted_proxy_cidrs=value)
+
+
+@pytest.mark.parametrize(
+    "value", ["0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "10.0.0.0/7", "::/8", "fd00::/15", "8000::/1"]
+)
+def test_trusted_proxy_cidrs_reject_overly_broad_networks(value: str) -> None:
+    with pytest.raises(ValidationError):
+        _settings(trusted_proxy_cidrs=value)
+
+
+def test_one_bad_entry_rejects_the_whole_list() -> None:
+    with pytest.raises(ValidationError):
+        _settings(trusted_proxy_cidrs="172.18.0.0/16, 0.0.0.0/0")
