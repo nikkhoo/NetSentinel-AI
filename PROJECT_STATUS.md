@@ -38,7 +38,7 @@ Last updated: **2026-12-19** · Audit of GitHub `main` @ `c9b7128`, Phase 3 (Bac
 | `docker compose config -q` (base, dev, prod) | valid; `COOKIE_SECURE` is `"false"`, `TRUSTED_PROXY_CIDRS` is `""` |
 | **Not run / unverified** | Docker image build with the new requirements (no Docker daemon in the sandbox); GitHub Actions on the branch; startup with your real `.env` (never read); `npm audit` (frontend unchanged, not re-run) |
 
-BC-T1 review follow-up (PR #1 review): `AUTH_RATE_LIMIT` now uses full-string validation (trailing newline rejected); `TRUSTED_PROXY_CIDRS` rejects host bits and networks broader than IPv4 /8 or IPv6 /16; `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` are passed through Compose and documented in `.env.example`. Sandbox checks re-run: ruff, ruff format, mypy, pip-audit, and base/dev/prod `docker compose config -q` all clean. CI status for the follow-up commit is recorded in the PR, not here.
+BC-T1 review follow-up (PR #1 review): `AUTH_RATE_LIMIT` now uses full-string validation (trailing newline rejected); `TRUSTED_PROXY_CIDRS` rejects host bits and networks broader than IPv4 /8 or IPv6 /16; `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` are passed through Compose and documented in `.env.example`. Sandbox checks re-run: ruff, ruff format, mypy, pip-audit, and base/dev/prod `docker compose config -q` all clean. GitHub Actions (pull_request, PR #1 draft, unmerged): run 50535464390 on `3b8dae5` and run 50621900555 on `0f2fe45` both **success** (frontend, backend, audit, compose-smoke; `audit` is advisory). CI for later documentation-only commits is recorded in the PR.
 
 ## Open issues found by the audit
 

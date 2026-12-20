@@ -1,4 +1,15 @@
-# BC-T1 change preview
+# BC-T1 change preview (historical) and implementation record
+
+## Implementation record (updated 2026-12-20)
+- **Implemented** on `review/phase3-backend-core-plan` (unmerged; PR #1, draft): commit `3b8dae5` (BC-T1 as approved) and follow-up `0f2fe45` (review fixes).
+- **Follow-up changes, which differ from the preview below:** `AUTH_RATE_LIMIT` uses full-string validation; `TRUSTED_PROXY_CIDRS` rejects host bits and networks broader than IPv4 /8 or IPv6 /16 (the preview only rejected `/0` and normalised host bits); `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` are passed through Compose and documented in `.env.example` (10 Compose variables instead of 8); `test_config.py` has more cases.
+- **Checks that ran (sandbox, on the follow-up):** `pytest` 80 passed with PostgreSQL 16 (74 passed, 6 skipped without it); `ruff check`, `ruff format --check`, `mypy` clean; `pip-audit` no known vulnerabilities; `docker compose config -q` valid for base, dev and prod.
+- **GitHub Actions (pull_request):** run 50535464390 on `3b8dae5` and run 50621900555 on `0f2fe45`, both **success** (frontend, backend, audit, compose-smoke; the `audit` job is advisory). The Compose smoke job built the images with the new requirements on a CI runner.
+- **Still not verified:** startup with the user's real `.env`, a Docker deployment on the user's server, HTTPS, proxy CIDRs on the Ubuntu deployment (D-028).
+
+The sections below are the preview **as it was approved**; they are kept for the record and describe the state before implementation.
+
+---
 
 Status: **approved by the user on 2026-12-19 and since applied on the review branch** (the text below is the preview as approved; results are in `PROJECT_STATUS.md`). The proposed `cookies-and-https.md` was extended with a one-paragraph D-024 policy (no public authentication over plain HTTP).
 Date: 2026-12-19 · Branch: `review/phase3-backend-core-plan` · Task: BC-T1 in
@@ -12,9 +23,9 @@ In that copy, before this preview was written:
 - `docker compose config` validated and showed the safe defaults (`COOKIE_SECURE: "false"`, `TRUSTED_PROXY_CIDRS: ""`, `AUTH_RATE_LIMIT: 5/minute`);
 - `pip install --dry-run` resolved the four new packages (plus transitive `argon2-cffi-bindings`, `cffi`, `limits`, `deprecated`, `wrapt`, `dnspython`) and `pip-audit` reported **no known vulnerabilities** for the full runtime set.
 
-**Not yet verified:** a Docker image build with the new requirements, a GitHub Actions run, and a run against your `.env`. Those happen only when BC-T1 is actually implemented.
+**At preview time not yet verified:** a Docker image build with the new requirements, a GitHub Actions run, and a run against your `.env`. (The image build and CI have since run and passed; see the implementation record above. A run against the user's `.env` has not happened.)
 
-## Files BC-T1 will touch
+## Files BC-T1 touches (as previewed)
 | File | Change |
 |---|---|
 | `backend/requirements/base.txt` | +4 direct dependencies |
@@ -278,6 +289,6 @@ when the cookie is introduced).
 ```
 README: one line in the Documents table linking `docs/deployment/cookies-and-https.md`.
 
-## Verification that will be run when BC-T1 is implemented
+## Verification planned at preview time (outcome: see the implementation record at the top)
 `make check`; `make audit` (pip-audit and npm audit); `make compose-config`; image build and CI on a pull request;
 start the stack with your existing `.env` and confirm `/api/v1/system/ready` is still healthy.

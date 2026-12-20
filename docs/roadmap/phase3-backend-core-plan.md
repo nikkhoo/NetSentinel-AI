@@ -1,8 +1,8 @@
 # Phase 3 — Backend Core: Audit and Implementation Plan
 
-Status: **PLAN ONLY. Nothing in this document is implemented.** Date: 2026-12-19.
+Status: **Plan. Only BC-T1 is implemented, on the unmerged review branch (PR #1, draft); BC-T2…BC-T15 are not started.** Date: 2026-12-19 (status lines updated 2026-12-20).
 Audited revision: GitHub `nikkhoo/NetSentinel-AI` `main` @ `c9b7128` (2026-12-15).
-Decisions referenced are in [`/DECISIONS.md`](../../DECISIONS.md). **D-023 is Accepted** (user, 2026-12-19). **D-024…D-029 are Proposed and under user review; they are not accepted.** Review branch: `review/phase3-backend-core-plan`.
+Decisions referenced are in [`/DECISIONS.md`](../../DECISIONS.md). Decision statuses as in `DECISIONS.md` (user, 2026-12-19): **Accepted:** D-023; D-024 (with modification: authentication must not be exposed to public users over plain HTTP, HTTPS verified before production authentication); D-025; D-027; D-029; D-028 (accepted, **trusted-proxy CIDR verification on the Ubuntu deployment pending**). **Proposed:** D-026 (kept Proposed; trust-store change must not be modified; reason unconfirmed). Review branch: `review/phase3-backend-core-plan`.
 
 Scope per user directive (2026-12-19): authentication, RBAC, user management, alerts, filtering/pagination/status,
 dashboard and system endpoints, validation/security, migrations, tests. **Out of scope:** ML, PCAP/flow processing,
@@ -48,7 +48,7 @@ the suite; queried GitHub Actions. No `.env` was read or printed.
 | F1 | **`LICENSE` on GitHub contains unresolved merge-conflict markers** (`<<<<<<< HEAD … =======`): my "All rights reserved" placeholder and a GitHub-generated MIT text ("Copyright (c) 2026 mmdr") are both in the file | Invalid licence file; contradicts accepted D-018 unless MIT was intentional | **Resolved on the review branch** (restored to the D-018 placeholder per user decision 2026-12-19; not yet merged to `main`) |
 | F2 | `docker/backend.Dockerfile` changed in `c9b7128`: `apt-get install ca-certificates` + `pip --use-feature=truststore` | Reasonable (commit says "SSL certificate handling") but undocumented | Recorded as D-026 (Proposed); no action |
 | F3 | `PROJECT_STATUS.md`/`ROADMAP.md` still say CI "never run" and Docker "never built" | Outdated | Corrected in this session (see §9) |
-| F4 | ROADMAP numbering: its "Phase 3" is the **ML pipeline**; the directive's "Phase 3" is **backend core** | Ambiguous phase names; the original plan put backend work in Phase 5 | D-023 (Proposed) + labelled in ROADMAP |
+| F4 | ROADMAP numbering: its "Phase 3" is the **ML pipeline**; the directive's "Phase 3" is **backend core** | Ambiguous phase names; the original plan put backend work in Phase 5 | D-023 (Accepted) + labelled in ROADMAP |
 | F5 | DB design makes `security_alerts` reference `traffic_flows`, `ingestion_jobs`, `model_versions` — **tables that do not exist yet** | Alerts migration cannot declare those FKs now | D-025: nullable link columns now, FK constraints added by the migrations that create those tables |
 | F6 | Alert design has no `src_ip`/`dst_ip` columns, yet the API filters by IP and the example payload returns them; flows are retention-limited | Cannot filter/search efficiently; alerts not self-contained | D-025: denormalised network columns on alerts |
 | F7 | Sorting by `severity` as text is alphabetical (`critical < high < informational …`) | Wrong order | D-025: generated `severity_rank` column |
@@ -75,7 +75,7 @@ the suite; queried GitHub Actions. No `.env` was read or printed.
 9. **Docs-honesty:** endpoints, tables and tests are described as existing only after they exist and pass.
 10. **No secrets:** `.env` is never read, printed or modified by agents; tests use generated values.
 
-### Permission model (proposed D-027)
+### Permission model (D-027, Accepted)
 
 Permissions are explicit strings mapped to roles in `app/security/permissions.py`; routes declare the permission, not the role.
 
@@ -127,6 +127,7 @@ the phase goal, P2 optional.
 - **Security:** validators reject `ACCESS_TOKEN_MINUTES > 60`, `PASSWORD_MIN_LENGTH < 12`, malformed `AUTH_RATE_LIMIT`, and `TRUSTED_PROXY_CIDRS` entries that are invalid, have host bits set, or are too broad (IPv4 broader than /8, IPv6 broader than /16; so `/0` is rejected); the JWT signing key is `SECRET_KEY` (already required, ≥ 32 chars, placeholder-checked).
 - **Tests:** extend `test_config.py` (defaults, bounds, `COOKIE_SECURE` default per environment); `pip-audit` on the new set.
 - **Acceptance:** app still starts with the existing `.env`; `make check` passes; `pip-audit` clean or findings triaged; CI green.
+- **Status (2026-12-20):** implemented on the review branch (commits `3b8dae5` and follow-up `0f2fe45`); sandbox checks and CI on both commits passed (see `PROJECT_STATUS.md`). **Not verified:** startup with the user's real `.env`, HTTPS, proxy CIDRs on the Ubuntu server.
 
 ### BC-T2 — API plumbing (P0)
 - **Depends on:** BC-T1.
@@ -303,5 +304,6 @@ skipped; time-dependent behaviour (lockout, token expiry) uses an injectable clo
 | **Verified** | everything in §1.1 |
 | **User-reported, not independently seen** | local Docker deployment and "healthy" results; the per-step results of `docs/deployment/verification.md` §4–7 (persistence, failure behaviour, production profile, backup/restore) were not provided |
 | **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the verified deployment is HTTP on port 8080, user-confirmed 2026-12-19); proxy-header behaviour on your server |
-| **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on the review branch; BC-T1 waits only for your approval of D-024…D-029 |
-| **Not started** | all BC tasks (this document is the plan) |
+| **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on the review branch; BC-T2 waits for the user's go-ahead |
+| **Implemented, unmerged** | BC-T1 on the review branch (PR #1, draft) |
+| **Not started** | BC-T2…BC-T15 |

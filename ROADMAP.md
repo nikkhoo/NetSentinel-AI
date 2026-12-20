@@ -13,7 +13,7 @@ Design references: [`docs/architecture/`](docs/architecture/00-technical-design.
 |---|---|---|
 | M0 Approved design | 1 | **done** — D-003 and Q1–Q5 confirmed by user 2026-12-13 (other decisions remain Proposed) |
 | M1 Running skeleton | 2 | in progress — 11 of 12 tasks verified; **T11 open** until the LICENSE fix on the review branch is merged to `main` and the README dev-compose command is confirmed |
-| M1b Backend core | 3 (BC) | **plan only, nothing implemented** — `docs/roadmap/phase3-backend-core-plan.md`; order change D-023 **Accepted** 2026-12-19 |
+| M1b Backend core | 3 (BC) | **in progress — BC-T1 implemented on the unmerged review branch `review/phase3-backend-core-plan` (PR #1, draft); BC-T2…BC-T15 not started** — `docs/roadmap/phase3-backend-core-plan.md`; D-023 **Accepted** 2026-12-19 |
 | M2 Reproducible ML pipeline | 3-ML (deferred behind BC, D-023) | not started |
 | M3 End-to-end offline detection | 4 | not started |
 | M4 Functional web app | 5 | not started |
