@@ -11,10 +11,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
 from app.api.v1.router import api_router
+from app.core.body_limit import JSONBodyLimitMiddleware
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
+from app.core.ratelimit import install_rate_limiting
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/api/v1/openapi.json" if docs else None,
         lifespan=lifespan,
     )
+    # Added first = innermost: request-id/security headers (added next) wrap the 413 responses it produces.
+    app.add_middleware(JSONBodyLimitMiddleware, max_bytes=settings.max_json_body_bytes)
     app.add_middleware(RequestContextMiddleware)
     if settings.cors_origins:
         app.add_middleware(
@@ -56,5 +60,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
         )
     register_exception_handlers(app)
+    install_rate_limiting(app, settings)
     app.include_router(api_router)
     return app
