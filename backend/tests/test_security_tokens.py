@@ -13,6 +13,7 @@ from app.security.tokens import (
     AUDIENCE,
     ISSUER,
     MAX_ACCESS_TOKEN_BYTES,
+    MAX_ACCESS_TOKEN_LIFETIME,
     ExpiredAccessTokenError,
     InvalidAccessTokenError,
     create_access_token,
@@ -211,6 +212,80 @@ def test_garbage_is_rejected_with_the_generic_error(junk: str) -> None:
     with pytest.raises(InvalidAccessTokenError) as exc:
         decode(junk)
     assert str(exc.value) == "invalid access token" and exc.value.__cause__ is None
+
+
+# --- F2: non-ASCII tokens ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("junk", ["\ud800abc", "\u00e9.\u00e9.\u00e9", _token() + "\u00e9", "\U0001f600"])
+def test_non_ascii_tokens_are_rejected_before_pyjwt_is_called(
+    monkeypatch: pytest.MonkeyPatch, junk: str
+) -> None:
+    def boom(*_: object, **__: object) -> object:
+        raise AssertionError("jwt.decode must not be reached for non-ASCII input")
+
+    monkeypatch.setattr(jwt, "decode", boom)
+    with pytest.raises(InvalidAccessTokenError) as exc:
+        decode(junk)
+    assert str(exc.value) == "invalid access token" and exc.value.__cause__ is None
+
+
+def test_a_lone_surrogate_never_leaks_unicode_encode_error() -> None:
+    with pytest.raises(InvalidAccessTokenError):
+        decode("\ud800abc")  # without the guard PyJWT raises UnicodeEncodeError
+
+
+# --- F4: extreme timestamps and lifetime -------------------------------------------------------------------
+
+BASE = int(NOW.timestamp())
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"exp": 10**18},
+        {"exp": 2**62},
+        {"exp": 2**40},
+        {"exp": 10**400},
+        {"iat": -(10**18), "exp": -(10**18) + 5},
+        {"iat": -1, "exp": 5},
+        {"iat": 10**18, "exp": 10**18 + 5},
+        {"iat": 0, "exp": 2**63},
+    ],
+)
+def test_extreme_timestamps_raise_only_the_generic_error(overrides: dict[str, object]) -> None:
+    with pytest.raises(InvalidAccessTokenError) as exc:
+        decode(_token(**overrides))
+    assert str(exc.value) in {"invalid access token"}
+
+
+def test_maximum_lifetime_is_sixty_minutes_matching_the_setting() -> None:
+    from app.core.config import Settings
+
+    assert timedelta(minutes=60) == MAX_ACCESS_TOKEN_LIFETIME
+    ceiling = Settings.model_fields["access_token_minutes"].metadata
+    assert any(getattr(m, "le", None) == 60 for m in ceiling)
+
+
+def test_lifetime_boundary_on_create_and_decode() -> None:
+    issued = create_access_token(UID, secret_key=KEY, ttl=MAX_ACCESS_TOKEN_LIFETIME, now=NOW)
+    assert issued.expires_in == 3600
+    decode(issued.token)
+    with pytest.raises(ValueError):
+        create_access_token(
+            UID, secret_key=KEY, ttl=MAX_ACCESS_TOKEN_LIFETIME + timedelta(seconds=1), now=NOW
+        )
+    decode(_token(exp=BASE + 3600))
+    with pytest.raises(InvalidAccessTokenError) as exc:
+        decode(_token(exp=BASE + 3601))
+    assert not isinstance(exc.value, ExpiredAccessTokenError)
+    with pytest.raises(InvalidAccessTokenError):
+        decode(_token(exp=BASE + 86_400))  # 24 hours: valid signature, but over the project limit
+
+
+def test_a_signed_over_long_token_is_rejected_even_when_unexpired() -> None:
+    with pytest.raises(InvalidAccessTokenError):
+        decode(_token(iat=BASE - 10, exp=BASE + 7 * 86_400))
 
 
 # --- size guard --------------------------------------------------------------------------------------------

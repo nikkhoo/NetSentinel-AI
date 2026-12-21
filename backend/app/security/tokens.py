@@ -4,7 +4,8 @@ Access token: HS256 signed directly with SECRET_KEY, claims sub (user UUID only)
 The algorithm is pinned on decode (`alg=none` and every other algorithm are rejected), all claims are
 required, there is zero clock leeway, and tokens over MAX_ACCESS_TOKEN_BYTES are rejected before any parsing.
 exp/iat are checked here against an injectable `now` so tests are deterministic. No `typ` header is added or
-required.
+required. Tokens must be pure ASCII, and the lifetime (exp - iat) may not exceed
+MAX_ACCESS_TOKEN_LIFETIME (60 minutes, the same ceiling as the ACCESS_TOKEN_MINUTES setting).
 
 Refresh token: 256 random bits (`secrets.token_urlsafe(32)`, 43 URL-safe characters); only its SHA-256 hex
 digest is stored. A fast hash is appropriate because the token is high-entropy random data, not a password.
@@ -30,6 +31,8 @@ AUDIENCE = "netsentinel-api"
 ALGORITHM = "HS256"
 MAX_ACCESS_TOKEN_BYTES = 2048
 MIN_SECRET_KEY_BYTES = 32
+MAX_ACCESS_TOKEN_LIFETIME = timedelta(minutes=60)  # matches Settings.access_token_minutes (le=60)
+_MAX_LIFETIME_SECONDS = int(MAX_ACCESS_TOKEN_LIFETIME.total_seconds())
 REQUIRED_CLAIMS = ("sub", "iat", "exp", "jti", "iss", "aud")
 
 _REFRESH_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -80,6 +83,8 @@ def create_access_token(
     lifetime = int(ttl.total_seconds())
     if lifetime < 1:
         raise ValueError("ttl must be at least one second")
+    if lifetime > _MAX_LIFETIME_SECONDS:
+        raise ValueError("ttl exceeds the maximum access-token lifetime")
     jti = uuid.uuid4().hex
     payload = {
         "sub": str(user_id),
@@ -102,7 +107,9 @@ def create_access_token(
 def decode_access_token(token: str, *, secret_key: str, now: datetime | None = None) -> AccessTokenClaims:
     _check_key(secret_key)
     current = int(_now(now).timestamp())
-    if not isinstance(token, str) or len(token.encode("utf-8", "replace")) > MAX_ACCESS_TOKEN_BYTES:
+    # Checked before PyJWT is called: a compact JWT is pure ASCII, so non-ASCII input (including lone
+    # surrogates, which make PyJWT raise UnicodeEncodeError) is invalid; for ASCII, characters == bytes.
+    if not isinstance(token, str) or len(token) > MAX_ACCESS_TOKEN_BYTES or not token.isascii():
         raise InvalidAccessTokenError("invalid access token")
     try:
         payload = jwt.decode(
@@ -124,7 +131,9 @@ def decode_access_token(token: str, *, secret_key: str, now: datetime | None = N
         raise InvalidAccessTokenError("invalid access token")
     if not (isinstance(exp, int) and not isinstance(exp, bool)) or not isinstance(jti, str):
         raise InvalidAccessTokenError("invalid access token")
-    if iat > current or exp <= iat:  # issued in the future, or non-positive lifetime (zero leeway)
+    # Invalid: iat in the future (zero leeway), a negative timestamp, a non-positive or over-long lifetime.
+    # These bounds also keep every later datetime conversion inside the representable range.
+    if iat > current or iat < 0 or exp <= iat or exp - iat > _MAX_LIFETIME_SECONDS:
         raise InvalidAccessTokenError("invalid access token")
     try:
         user_id = uuid.UUID(sub) if isinstance(sub, str) else None
@@ -134,9 +143,11 @@ def decode_access_token(token: str, *, secret_key: str, now: datetime | None = N
         raise InvalidAccessTokenError("invalid access token")
     if exp <= current:
         raise ExpiredAccessTokenError("invalid access token")
-    return AccessTokenClaims(
-        sub=user_id, jti=jti, iat=datetime.fromtimestamp(iat, UTC), exp=datetime.fromtimestamp(exp, UTC)
-    )
+    try:
+        issued_at, expires_at = datetime.fromtimestamp(iat, UTC), datetime.fromtimestamp(exp, UTC)
+    except (OverflowError, OSError, ValueError):  # unreachable after the bounds above; defence in depth
+        raise InvalidAccessTokenError("invalid access token") from None
+    return AccessTokenClaims(sub=user_id, jti=jti, iat=issued_at, exp=expires_at)
 
 
 @dataclass(frozen=True)

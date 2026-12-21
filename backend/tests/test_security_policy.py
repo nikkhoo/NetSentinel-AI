@@ -1,8 +1,14 @@
 """Password policy (BC-T3, DECISIONS.md D-024)."""
 
+import sys
+import unicodedata
+
 import pytest
+from app.security import policy
 from app.security.policy import (
+    MAX_NFC_EXPANSION,
     MAX_PASSWORD_LENGTH,
+    MAX_RAW_PASSWORD_LENGTH,
     MIN_PASSWORD_LENGTH,
     PasswordViolation,
     email_local_part,
@@ -113,3 +119,58 @@ def test_violations_never_echo_the_password() -> None:
     result = validate_password("secret-\x00-value", username="secret")
     assert all(isinstance(v, V) for v in result)
     assert "secret-" not in repr(result)
+
+
+# --- F1: lone surrogates and noncharacters -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["\ud800", "\udfff", "\udc00", "\ufdd0", "\ufdef", "\ufffe", "\uffff", "\U0001fffe", "\U0010ffff"],
+)
+def test_lone_surrogates_and_noncharacters_are_rejected(bad: str) -> None:
+    assert validate_password("a" * 12 + bad) == [V.INVALID_CHARACTERS]
+    assert validate_password(bad * 12) == [V.INVALID_CHARACTERS]
+
+
+@pytest.mark.parametrize("ok", ["\ud7ff", "\ue000", "\ufdcf", "\ufdf0", "\ufffd", "\U00010000", "\U0010fffd"])
+def test_neighbouring_valid_code_points_are_accepted(ok: str) -> None:
+    assert validate_password("a" * 12 + ok) == []
+
+
+# --- F6: raw length is bounded before normalisation --------------------------------------------------------
+
+
+def test_nfc_expansion_bound_is_exact_for_this_unicode_version() -> None:
+    longest = max(
+        len(unicodedata.normalize("NFD", chr(c)))
+        for c in range(sys.maxunicode + 1)
+        if not 0xD800 <= c <= 0xDFFF
+    )
+    assert longest <= MAX_NFC_EXPANSION, "Unicode now has longer decompositions: raise MAX_NFC_EXPANSION"
+    assert MAX_NFC_EXPANSION > 3  # a 3x bound would reject valid input (U+1F82 is 4 code points)
+    assert MAX_RAW_PASSWORD_LENGTH == MAX_NFC_EXPANSION * MAX_PASSWORD_LENGTH
+
+
+def test_a_four_code_point_sequence_collapses_to_one_so_three_to_one_would_be_wrong() -> None:
+    four = "\u03b1\u0313\u0300\u0345"
+    assert len(four) == 4 and len(unicodedata.normalize("NFC", four)) == 1
+    boundary = four * MAX_PASSWORD_LENGTH  # exactly MAX_RAW_PASSWORD_LENGTH raw code points, 128 after NFC
+    assert len(boundary) == MAX_RAW_PASSWORD_LENGTH
+    assert validate_password(boundary) == []  # valid, and must not be rejected by the raw pre-check
+
+
+def test_raw_input_over_the_bound_is_rejected_before_normalisation(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(_: str) -> str:
+        raise AssertionError("normalisation must not run for oversized raw input")
+
+    monkeypatch.setattr(policy, "normalize_password", boom)
+    assert validate_password("a" * (MAX_RAW_PASSWORD_LENGTH + 1)) == [V.TOO_LONG]
+    assert validate_password("a" * 10_000_000) == [V.TOO_LONG]
+
+
+def test_the_raw_bound_never_rejects_an_acceptable_password() -> None:
+    boundary = "\u1112\u1161\u11ab" * MAX_PASSWORD_LENGTH  # Hangul jamo: 3 raw code points become 1
+    assert validate_password(boundary) == []
+    assert validate_password("a" * MAX_PASSWORD_LENGTH) == []
+    assert validate_password("a" * (MAX_PASSWORD_LENGTH + 1)) == [V.TOO_LONG]

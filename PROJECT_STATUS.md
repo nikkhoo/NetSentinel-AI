@@ -31,14 +31,15 @@ Last updated: **2026-12-20** · GitHub `main` @ `3f6a8ac` (PR #3, BC-T2, squash-
 
 | Check | Result |
 |---|---|
-| `pytest` with local PostgreSQL 16 | **254 passed, 0 skipped** (baseline 143 + 111 new) |
-| `pytest` without a database | 248 passed, **6 skipped** (skipped is not passed) |
+| `pytest` with local PostgreSQL 16 | **304 passed, 0 skipped** (baseline 143 + 161 new) |
+| `pytest` without a database | 298 passed, **6 skipped** (skipped is not passed) |
 | `ruff check`, `ruff format --check`, strict `mypy` (45 files) | clean |
 | `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |
 | `docker compose config -q` (base, dev, prod) | valid, run with dummy environment values; `.env` not read |
 | Sandbox sanity | Argon2id hash `$argon2id$v=19$m=65536,t=3,p=4`, verify and JWT round trip succeed |
 | **GitHub Actions** | pending (draft PR) |
-| **Not run / unverified** | CI; the Docker image with `argon2-cffi`/`PyJWT`; deployment; HTTPS; real `.env`; Argon2 memory/concurrency under load (64 MiB per hash, no Compose memory limit). No route uses these primitives yet |
+| **Security follow-up** | independent review of PR #5 (F1, F2, F4, F6 fixed with regression tests; F5 and F3 recorded as hard BC-T7 prerequisites, **not implemented**). The review's 3x raw-length bound was rejected as incorrect (U+1F82 needs 4); the bound is 4x. Token lifetime cap is 60 minutes, not 24 hours, to match the existing `ACCESS_TOKEN_MINUTES` ceiling |
+| **Not run / unverified** | CI for the follow-up commit; the Docker image with `argon2-cffi`/`PyJWT`; deployment; HTTPS; real `.env`; Argon2 memory/concurrency under load (64 MiB per hash, no Compose memory limit); the first-call `dummy_verify` timing; short-circuit timing. No route uses these primitives yet |
 
 ## BC-T2 results (2026-12-20; merged to `main` as `3f6a8ac`, PR #3)
 
@@ -87,7 +88,7 @@ Carried over: Python dependencies are version ranges, not a lockfile; `pytest` s
 
 ## Blockers / needs from the user
 
-1. Review the BC-T3 draft PR; BC-T4 is **not started** and starts only when you say so. Also decide the BC-T15 Uvicorn `--proxy-headers` design (single trust boundary, see above).
+1. Review the BC-T3 draft PR (with its security follow-up commit); BC-T7 has hard prerequisites F5 and F3 (see the plan); BC-T4 is **not started** and starts only when you say so. Also decide the BC-T15 Uvicorn `--proxy-headers` design (single trust boundary, see above).
 2. Tell me why the trust-store change (D-026) was needed, so it can be confirmed.
 3. Confirm the README dev-override Compose command (`-f docker-compose.dev.yml`) so P2-T11 can close.
 4. HTTPS: not verified. Required before production authentication is exposed to public users and before `COOKIE_SECURE=true` (D-024).

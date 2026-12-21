@@ -5,12 +5,14 @@ import logging
 import pytest
 from app.security import passwords
 from app.security.passwords import (
+    InvalidPasswordCharactersError,
     PasswordTooLongError,
     dummy_verify,
     hash_password,
     needs_rehash,
     verify_password,
 )
+from app.security.policy import MAX_PASSWORD_LENGTH, MAX_RAW_PASSWORD_LENGTH
 from argon2 import PasswordHasher, profiles
 
 PW = "correct horse battery staple"
@@ -128,3 +130,68 @@ def test_dummy_hash_is_lazy() -> None:
     assert passwords._dummy_hash.cache_info().currsize == 0
     dummy_verify()
     assert passwords._dummy_hash.cache_info().currsize == 1
+
+
+# --- F1: surrogates and noncharacters ----------------------------------------------------------------------
+
+INVALID = ["\ud800" * 12, "correct horse \udfff", "\ufdd0" * 12, "pass\uffffword1234", "\U0010ffff" * 12]
+
+
+@pytest.mark.parametrize("bad", INVALID)
+def test_hash_password_rejects_invalid_characters_with_a_value_error(bad: str) -> None:
+    with pytest.raises(InvalidPasswordCharactersError) as exc:
+        hash_password(bad)
+    assert isinstance(exc.value, ValueError) and not isinstance(exc.value, UnicodeEncodeError)
+    assert str(exc.value) == "password contains invalid characters"  # no part of the password
+
+
+@pytest.mark.parametrize("bad", INVALID)
+def test_verify_password_returns_false_for_invalid_characters(stored: str, bad: str) -> None:
+    assert verify_password(stored, bad) is False
+
+
+def test_verify_password_survives_a_unicode_encode_error_from_the_hasher(
+    monkeypatch: pytest.MonkeyPatch, stored: str
+) -> None:
+    class Raises:
+        def verify(self, *_: object, **__: object) -> bool:
+            raise UnicodeEncodeError("utf-8", "x", 0, 1, "boom")
+
+    monkeypatch.setattr(passwords, "_HASHER", Raises())
+    assert verify_password(stored, "correct horse battery") is False
+
+
+def test_invalid_characters_never_reach_argon2(monkeypatch: pytest.MonkeyPatch, stored: str) -> None:
+    class Boom:
+        def verify(self, *_: object, **__: object) -> bool:
+            raise AssertionError("argon2 must not be called")
+
+        def hash(self, *_: object, **__: object) -> str:
+            raise AssertionError("argon2 must not be called")
+
+    monkeypatch.setattr(passwords, "_HASHER", Boom())
+    assert verify_password(stored, "\ud800" * 12) is False
+    with pytest.raises(InvalidPasswordCharactersError):
+        hash_password("\ud800" * 12)
+
+
+# --- F6: raw length is checked before normalisation --------------------------------------------------------
+
+
+def test_raw_oversized_input_is_rejected_before_normalisation(
+    monkeypatch: pytest.MonkeyPatch, stored: str
+) -> None:
+    def boom(_: str) -> str:
+        raise AssertionError("normalisation must not run for oversized raw input")
+
+    monkeypatch.setattr(passwords, "normalize_password", boom)
+    too_big = "a" * (MAX_RAW_PASSWORD_LENGTH + 1)
+    assert verify_password(stored, too_big) is False
+    with pytest.raises(PasswordTooLongError):
+        hash_password(too_big)
+
+
+def test_raw_bound_accepts_the_longest_valid_decomposed_password() -> None:
+    four = "\u03b1\u0313\u0300\u0345" * MAX_PASSWORD_LENGTH  # MAX_RAW_PASSWORD_LENGTH raw, 128 after NFC
+    assert len(four) == MAX_RAW_PASSWORD_LENGTH
+    assert verify_password(hash_password(four), four) is True
