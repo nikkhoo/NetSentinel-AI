@@ -11,11 +11,14 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
+from alembic import command
+from app.core.migrations import alembic_config
 from app.main import create_app
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from ns_testsupport import TEST_SECRET, UNREACHABLE_DB, clear_caches, make_settings
-from sqlalchemy import create_engine, text
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session
 
 
 @pytest.fixture
@@ -66,3 +69,25 @@ def pg_database(pg_admin_url: str) -> Iterator[str]:
         with admin.connect() as conn:
             conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
         admin.dispose()
+
+
+@pytest.fixture
+def migrated_engine(pg_database: str, point_app_at) -> Iterator[Engine]:  # type: ignore[no-untyped-def]
+    """An engine on a fresh database upgraded to head (the real migrations, no create_all)."""
+    point_app_at(pg_database)
+    command.upgrade(alembic_config(), "head")
+    engine = create_engine(pg_database, pool_size=10)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def db_session(migrated_engine: Engine) -> Iterator[Session]:
+    """A session whose work is rolled back at the end of the test."""
+    with Session(migrated_engine, expire_on_commit=False) as session:
+        try:
+            yield session
+        finally:
+            session.rollback()
