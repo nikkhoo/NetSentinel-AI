@@ -1,6 +1,6 @@
 # Phase 3 — Backend Core: Audit and Implementation Plan
 
-Status: **Plan. BC-T1 (PR #1, `b049fcf`) and BC-T2 (PR #3, `3f6a8ac`) are implemented and merged to `main` (2026-12-20); BC-T3…BC-T15 are NOT STARTED.** Date: 2026-12-19 (status lines updated 2026-12-20).
+Status: **Plan. BC-T1 (PR #1, `b049fcf`) and BC-T2 (PR #3, `3f6a8ac`) are implemented and merged to `main` (2026-12-20); BC-T3 is implemented on a branch (draft PR #5, open and unmerged; head `c32d80a`; CI run 50833562857 success); BC-T4…BC-T15 are NOT STARTED.** Date: 2026-12-19 (status lines updated 2026-12-20).
 Audited revision: GitHub `nikkhoo/NetSentinel-AI` `main` @ `c9b7128` (2026-12-15); the findings below describe that revision, not the current `main`.
 Decisions referenced are in [`/DECISIONS.md`](../../DECISIONS.md). Decision statuses as in `DECISIONS.md` (user, 2026-12-19): **Accepted:** D-023; D-024 (with modification: authentication must not be exposed to public users over plain HTTP, HTTPS verified before production authentication); D-025; D-027; D-029; D-028 (accepted, **trusted-proxy CIDR verification on the Ubuntu deployment pending**). **Proposed:** D-026 (kept Proposed; trust-store change must not be modified; reason unconfirmed). Plan and BC-T1 were reviewed on branch `review/phase3-backend-core-plan` and merged by PR #1.
 
@@ -146,6 +146,28 @@ the phase goal, P2 optional.
 - **Security:** `alg=none` and algorithm-confusion tokens rejected; constant-time comparison; no token or hash ever logged.
 - **Tests:** hash round-trip, wrong password, rehash flag, hash string starts with `$argon2id$`; JWT valid/expired/tampered/wrong-aud/wrong-iss/`alg=none`/missing-claim; policy table of accepted/rejected passwords; refresh token uniqueness and hash stability.
 - **Acceptance:** tests pass; mypy strict clean.
+- **Approved implementation details (user, 2026-12-20; no new decision, D-030 not created):**
+  1. Argon2id via `argon2.profiles.RFC_9106_LOW_MEMORY` set explicitly (t=3, m=64 MiB, p=4), not library defaults.
+  2. The username / e-mail-local-part containment check applies only when the compared part has at least 4 characters; comparison is NFKC + casefold (case-insensitive).
+  3. NFC normalization is applied consistently before hashing and verification; NUL and other control characters (Unicode category Cc) are rejected by the policy.
+  4. Maximum 128 Unicode code points, enforced at hashing and at verification; oversized input is rejected (verification returns False without calling Argon2), never truncated.
+  5. JWT clock leeway is zero seconds.
+  6. No JWT `typ` header is added or required.
+  7. `SECRET_KEY` is used directly as the HS256 key (minimum 32 bytes enforced).
+  8. Access tokens larger than 2 KiB are rejected before decoding.
+  9. `tests/test_import_boundaries.py` gains a rule: `app.security` must not import `app.api`, `app.services`, `app.repositories` or `app.models`.
+- **Password-length requirement:** the 12-character minimum is a **project requirement**, kept unchanged (configuration may raise it, never lower it). **No compliance with NIST SP 800-63B-4 is claimed** for single-factor passwords.
+- **Capacity note:** each hash or verification uses about 64 MiB and about 100 ms in the sandbox; the Compose files set no memory limit and no login concurrency cap. Measure under load before BC-T7 exposes login.
+- **Status (2026-12-20):** implemented on branch `bc-t3-implementation`, **draft PR #5 open and not merged; head `c32d80a`; GitHub Actions run 50833562857: all four jobs passed (`audit` is advisory)**. Sandbox: 304 passed, 0 skipped with PostgreSQL 16 (298 passed, 6 skipped without; baseline 143/137 plus 161 new tests, 111 in the first commit and 50 in the security follow-up); ruff, ruff format, strict mypy, import-boundary and hygiene tests clean; `pip-audit` clean; `docker compose config -q` valid for base, dev and prod (with dummy environment values passed on the command line, `.env` not touched). **Deviations:** `ExpiredAccessTokenError` subclasses `InvalidAccessTokenError` for auditing only; `exp`/`iat` are checked manually because PyJWT cannot take an injected clock; `aud` as a list is rejected; refresh-token helpers reject malformed input before hashing. **Not verified:** Docker image imports on the Ubuntu server, deployment, HTTPS, the real `.env`, production Argon2 load testing. F5 and F3 remain hard BC-T7 prerequisites. Nothing is attached to routes (BC-T7/BC-T8).
+- **Security follow-up (independent review of PR #5, approved by the user 2026-12-21):**
+  - **F1:** lone surrogates and Unicode noncharacters are a policy violation (`INVALID_CHARACTERS`); `hash_password` raises `InvalidPasswordCharactersError` (a `ValueError`); `verify_password` returns False (also on `UnicodeEncodeError`). Without this a surrogate crashed hashing with `UnicodeEncodeError`.
+  - **F2:** non-ASCII access tokens are rejected with `InvalidAccessTokenError` before PyJWT is called; the 2 KiB limit is kept (for ASCII, characters equal bytes).
+  - **F4:** `iat` must be non-negative; the lifetime (`exp - iat`) may not exceed **60 minutes** (`MAX_ACCESS_TOKEN_LIFETIME`), also enforced in `create_access_token`; datetime conversion errors become `InvalidAccessTokenError`. The review proposed 24 hours, but the existing design caps `ACCESS_TOKEN_MINUTES` at 60 (`Settings`, D-024 specifies 15), so the shorter existing limit applies.
+  - **F6:** raw input longer than `MAX_RAW_PASSWORD_LENGTH = 4 * 128 = 512` code points is rejected before NFC normalization in the policy, `hash_password` and `verify_password`. **The review's 3x bound is wrong:** U+1F82 has a 4-code-point decomposition, so four raw code points can normalise to one (tested), and 3x would reject a valid 128-character password. 4 is the exact maximum for Unicode 15.1, and a test re-derives it from `unicodedata` so a Unicode upgrade cannot silently invalidate it. Passwords are never truncated.
+- **Deferred to BC-T7 (hard prerequisites, not implemented in BC-T3):**
+  - **F5, Argon2 resource exhaustion** (each hash or verify is about 64 MiB and 100 ms; the sync code would run in about 40 threadpool threads, and the Compose files set no memory limit): bounded hash/verify concurrency (a module-level semaphore); a configurable limit (for example `AUTH_HASH_CONCURRENCY`, default 2-4); overload behaviour of **503 with `Retry-After`**; a Docker `mem_limit` sized to the cap plus headroom; login rate limiting through the BC-T2 limiter (counters are in memory per process, so keep one process); and **load testing before login is enabled**.
+  - **F3, dummy-hash warm-up:** `dummy_verify` hashes lazily, so the first call takes about twice as long (measured 230 ms against 115 ms). BC-T7 must warm the dummy hash at start-up or compute it once under a lock. No lifecycle change is made in BC-T3.
+  - **Short-circuit timing:** `verify_password` returns early, without Argon2, for oversized or invalid input. The BC-T7 login service must validate the password shape and give the identical 401 before the user lookup, or equalise with `dummy_verify`, so the early return cannot reveal whether a user exists.
 
 ### BC-T4 — Auth data layer: migration 0002, repositories (P0)
 - **Depends on:** BC-T3.
@@ -174,6 +196,7 @@ the phase goal, P2 optional.
 
 ### BC-T7 — Auth endpoints (P0)
 - **Depends on:** BC-T2, BC-T5, BC-T6.
+- **Hard prerequisites carried from the BC-T3 security review (F5, F3):** bounded and configurable Argon2 concurrency with 503 + `Retry-After` on overload, a Docker memory limit, login rate limiting, load testing before login is enabled, dummy-hash warm-up, and uniform handling of invalid or oversized passwords before the user lookup. Details in the BC-T3 section.
 - **Create:** `app/api/v1/auth.py`, `app/services/auth.py`, `app/schemas/auth.py`.
 - **Modify:** `app/api/v1/router.py`.
 - **Behaviour:**
@@ -305,6 +328,7 @@ skipped; time-dependent behaviour (lockout, token expiry) uses an injectable clo
 | **Verified** | everything in §1.1 |
 | **User-reported, not independently seen** | local Docker deployment and "healthy" results; the per-step results of `docs/deployment/verification.md` §4–7 (persistence, failure behaviour, production profile, backup/restore) were not provided |
 | **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the Ubuntu HTTP deployment on port 8080 is user-reported 2026-12-19 and not independently verified); proxy-header behaviour on your server (D-028 pending) and the BC-T15 Uvicorn `--proxy-headers` design (unresolved) |
-| **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on `main` (`b049fcf`); BC-T3 waits for the user's go-ahead |
+| **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on `main` (`b049fcf`); BC-T3 is awaiting review |
 | **Implemented, merged** | BC-T1 (PR #1, `b049fcf`; CI success); BC-T2 (PR #3, `3f6a8ac`; CI success) |
-| **Not started** | BC-T3…BC-T15 |
+| **Implemented, unmerged** | BC-T3 (branch `bc-t3-implementation`, draft PR #5, head `c32d80a`, CI run 50833562857 success) |
+| **Not started** | BC-T4…BC-T15 |
