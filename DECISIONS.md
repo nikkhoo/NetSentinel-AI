@@ -179,7 +179,8 @@ by default, with no objection recorded); none is `Verified` yet.
 - **Consequences:** Authorization tests (P5-T2) must assert 403 for viewers on every export route.
 
 ## D-021 — Synchronous SQLAlchemy 2.0 with psycopg 3; case-insensitive e-mail via functional index
-- **Date:** 2026-12-13 · **Status:** Proposed · **Implementation checked:** yes (migration + constraint tests passed on PostgreSQL 16, 2026-12-13)
+- **Date:** 2026-12-13 · **Status:** **Accepted (user, 2026-12-22)** · **Implementation checked:** yes (migration + constraint tests passed on PostgreSQL 16, 2026-12-13)
+- **Acceptance note (2026-12-22):** accepted on review of this text against the code (`app/core/database.py`, migration 0001): the substance is unchanged and still matches the implementation. BC-T4 builds on it.
 - **Context:** D-011 fixed PostgreSQL/SQLAlchemy/Alembic but not sync vs async, the driver, or how to get case-insensitive e-mail uniqueness. The ER draft assumed the `citext` extension.
 - **Decision:** Synchronous engine/sessions (FastAPI runs sync endpoints in a thread pool) with `psycopg[binary]` v3. E-mail stays `text` with a unique index on `lower(email)`; no extension is needed. `DATABASE_URL` may be written `postgresql://...` and is normalised to the psycopg 3 driver. Enums are `text` + `CHECK` constraints; constraint names follow a fixed naming convention.
 - **Alternatives:** async SQLAlchemy + asyncpg; `citext` extension.
@@ -188,7 +189,8 @@ by default, with no objection recorded); none is `Verified` yet.
 - **Disadvantages:** Thread-pool concurrency ceiling per process; revisit if API latency under load demands async.
 
 ## D-022 — Database test strategy (resolves risk C12)
-- **Date:** 2026-12-13 · **Status:** Proposed · **Implementation checked:** yes (33 backend+tooling tests incl. 6 DB tests passed against a local PostgreSQL 16)
+- **Date:** 2026-12-13 · **Status:** **Accepted (user, 2026-12-22)** · **Implementation checked:** yes (33 backend+tooling tests incl. 6 DB tests passed against a local PostgreSQL 16)
+- **Acceptance note (2026-12-22):** accepted after checking the text against `backend/tests/conftest.py` (`db` marker, `TEST_DATABASE_URL`, a fresh database per test, skip when unset) and `.github/workflows/ci.yml` (PostgreSQL 16 service container and the step that fails if DB tests were skipped). The substance is unchanged.
 - **Context:** Integration tests need a real PostgreSQL (D-011). Correction to Phase 1: the sandbox **does** have a PostgreSQL 16 server installed (binaries under `/usr/lib/postgresql/16/bin`, not on `PATH`); the Phase 1 note "no server found" was wrong.
 - **Decision:** DB tests are marked `db`, read `TEST_DATABASE_URL`, create a fresh database per test and drop it afterwards. If the variable is unset they are **skipped, never passed**. Sources of a server: `scripts/dev_postgres.sh` (throwaway local cluster in `.local/`), a Docker container, or the CI service container. CI fails if DB tests are skipped. No SQLite substitute.
 - **Alternatives:** SQLite for tests; testcontainers; mocking.
@@ -255,6 +257,21 @@ by default, with no objection recorded); none is `Verified` yet.
 - **Reason:** A zero looks like a measurement; a missing route is honest.
 - **Disadvantages:** The future frontend must tolerate absent endpoints and `null` fields (it needs empty states anyway).
 
+## D-030 — BC-T4 auth data layer: username case rule, token chain, counters, transactions
+- **Date:** 2026-12-22 · **Status:** **Accepted (user, 2026-12-22)** · **Implementation:** BC-T4 (migration `0002`, `app/repositories/users.py`, `app/repositories/refresh_tokens.py`); refines D-021 and D-024
+- **Context:** The BC-T4 planning review found that the schema allows `Admin` and `admin` as different users while the plan asked for case-insensitive username lookup, that `replaced_by` had no constraint, that lockout counters and token rotation need atomic operations, and that the transaction convention was unwritten.
+- **Decision:**
+  1. **Usernames are case-insensitive.** They are normalised (NFC, lower case) on write, looked up with PostgreSQL `lower(username) = lower(:value)`, and protected by a unique index on `lower(username)`. Migration `0002` checks existing rows first and **aborts with an explicit error if two usernames collide when lower-cased**; it never merges or renames accounts to resolve a collision.
+  2. `refresh_tokens.replaced_by` is a **self-referencing foreign key** to `refresh_tokens.id` with `ON DELETE SET NULL`.
+  3. BC-T4 provides **atomic repository operations** to increment `failed_login_count` and to reset it. **Lockout policy and behaviour stay in BC-T7.**
+  4. **Repositories flush but never commit; services own commits.** The BC-T5 audit writer keeps its own short transaction (F12) so that failures and denials persist even when the business transaction rolls back.
+  5. `refresh_tokens.user_agent` is untrusted client input, limited to **1024 characters** (control characters removed and the value truncated before storage, plus a database CHECK constraint).
+  6. **Refresh-token rotation is atomic:** the old token is revoked with a single `UPDATE … WHERE revoked_at IS NULL` (also requiring it to be unexpired), so of two concurrent rotations only one succeeds. A second concurrent attempt is reported as reuse; revoking the family on reuse is BC-T7 policy.
+- **Alternatives:** case-sensitive usernames; merging colliding accounts automatically; application-level locking for rotation.
+- **Reason:** Prevents look-alike account impersonation, makes rotation race-free without application locks, and keeps policy out of the data layer.
+- **Consequences:** Migration `0002` can fail on a database that already has colliding usernames; an operator must resolve them by hand. Lower-casing happens in Python on write and in PostgreSQL on comparison; username character restrictions (to rule out locale-dependent case folding) are for BC-T9 validation.
+- **Disadvantages:** The older case-sensitive `uq_users_username` constraint is kept, so the stricter index duplicates it; removing it is left for later.
+
 ## Resolved questions (Phase 1)
 
 | # | Question | Answer (2026-12-13) | Recorded in |
@@ -277,3 +294,15 @@ by default, with no objection recorded); none is `Verified` yet.
 | D-026 | Keep Proposed; do not touch the trust-store change; reason unconfirmed | stays Proposed |
 | D-028 | Approved, subject to verifying trusted proxy CIDRs on the Ubuntu deployment | Accepted (verification pending) |
 | BC-T1 | Approved exactly as in `docs/roadmap/bc-t1-change-preview.md` | implemented on the review branch |
+
+## Resolved questions (BC-T4 planning, 2026-12-22)
+
+| Question | Answer | Recorded in |
+|---|---|---|
+| D-021 and D-022 status? | Accept if the text matches the architecture and the approved PostgreSQL test strategy; substance unchanged | D-021, D-022 (Accepted) |
+| Username case rule? | Case-insensitive: lower-case on write, `lower()` comparison, unique `lower(username)`; explicit collision handling | D-030 |
+| `replaced_by`? | Self-FK to `refresh_tokens.id`, `ON DELETE SET NULL` | D-030 |
+| Lockout counters? | Atomic increment and reset in BC-T4; policy in BC-T7 | D-030 |
+| Transactions? | Repositories flush only; services commit; BC-T5 audit writer keeps its own transaction | D-030 |
+| `user_agent`? | Maximum 1024 characters, untrusted | D-030 |
+| Rotation safety? | Atomic `revoked_at IS NULL` update with a two-connection concurrency test | D-030 |
