@@ -1,11 +1,11 @@
 # PROJECT_STATUS
 
-Last updated: **2026-12-22** · open draft PR for BC-T4 (branch `bc-t4-implementation`, unmerged) · GitHub `main` @ `d9240b4` (docs sync PR #6 after `97ff061`; BC-T3 PR #5 squash-merged 2026-12-22, push CI run 51029447481 success); earlier: PR #4 `872d4f6`, PR #3 BC-T2 `3f6a8ac` with push CI run 50658930965 success, PR #1 `b049fcf`, PR #2 `09e5a2e`). Earlier audit of `main` @ `c9b7128` (2026-12-19)
+Last updated: **2026-12-23** · GitHub `main` @ `7e8039f` (PR #7, BC-T4, squash-merged 2026-12-23; push CI run 51306942728 success; earlier: PR #6 docs sync `d9240b4`; BC-T3 PR #5 `97ff061`, push CI run 51029447481 success; PR #4 `872d4f6`, PR #3 BC-T2 `3f6a8ac` with push CI run 50658930965 success, PR #1 `b049fcf`, PR #2 `09e5a2e`). Earlier audit of `main` @ `c9b7128` (2026-12-19)
 
 ## Current phase
 
 - **Phase 2 — Project Foundation: 11 of 12 tasks verified; T11 open** (the `LICENSE` conflict is fixed on `main` since `b049fcf`; T11 stays open only because the README dev-override Compose command was not individually confirmed).
-- **Phase 3 (Backend Core, "BC"): BC-T1 implemented and merged to `main` via PR #1 (`b049fcf`); BC-T2 implemented and merged to `main` via PR #3 (`3f6a8ac`, CI success); BC-T3 implemented and merged to `main` via PR #5 (`97ff061`; pull_request CI run 50833562857 and push CI run 51029447481 success); BC-T4 is implemented on branch `bc-t4-implementation` (draft PR, unmerged; sandbox checks below passed; GitHub Actions result is on the PR checks); BC-T5…T15 are NOT STARTED.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
+- **Phase 3 (Backend Core, "BC"): BC-T1 implemented and merged to `main` via PR #1 (`b049fcf`); BC-T2 implemented and merged to `main` via PR #3 (`3f6a8ac`, CI success); BC-T3 implemented and merged to `main` via PR #5 (`97ff061`; pull_request CI run 50833562857 and push CI run 51029447481 success); BC-T4 implemented and merged to `main` via PR #7 (squash commit `7e8039fe2a4f5f5d3e4fbb91e2f817f57e62809a`, 2026-12-23; pull_request CI run 51304294747 and push CI run 51306942728 success); BC-T5…T15 are NOT STARTED.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
 - The ML pipeline (original Phase 3, now "Phase 3-ML") has not started and is deferred.
 
 ## Verified
@@ -27,7 +27,7 @@ Last updated: **2026-12-22** · open draft PR for BC-T4 (branch `bc-t4-implement
 - Proxy-header / real-client-IP behaviour on your server (relevant to BC-T7/T15, D-028). BC-T2 implements the resolution logic and tests it in-process only.
 - **Unresolved design (BC-T15):** how BC-T2's trusted-proxy client-IP resolution interacts with Uvicorn's `--proxy-headers`. Uvicorn defaults to proxy headers **on** (allow-list `127.0.0.1,::1` or `FORWARDED_ALLOW_IPS`) and rewrites the ASGI peer before BC-T2's trust check. Decision needed: a single trust boundary (disable Uvicorn's rewrite and let BC-T2 resolve, or let Uvicorn resolve with an allow-list identical to `TRUSTED_PROXY_CIDRS`). Not decided; Dockerfile and Compose are unchanged.
 
-## BC-T4 results (2026-12-22, sandbox; branch `bc-t4-implementation`, draft PR, unmerged)
+## BC-T4 results (2026-12-22/23, sandbox; squash-merged to `main` as `7e8039f`, PR #7)
 
 | Check | Result |
 |---|---|
@@ -38,8 +38,8 @@ Last updated: **2026-12-22** · open draft PR for BC-T4 (branch `bc-t4-implement
 | `ruff check`, `ruff format --check`, strict `mypy` (48 files) | clean |
 | `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |
 | `docker compose config -q` (base, dev, prod) | valid, with dummy environment values; `.env` not read |
-| **GitHub Actions** | recorded on the PR checks, not in this file |
-| **Not run / unverified** | migration `0002` on the Ubuntu server's database; deployment; HTTPS; the real `.env`; Ubuntu Docker image imports; production Argon2 load testing. No route uses the repositories yet. F5 and F3 remain hard BC-T7 prerequisites (not implemented) |
+| **GitHub Actions** | pull_request run 51304294747 (head `582b934`, draft PR #7): all four jobs passed. Push run 51306942728 on `main` @ `7e8039f` (the merge commit): all four jobs passed (frontend, backend, audit, compose-smoke; `audit` is advisory), checked through the GitHub API on 2026-12-23. The test counts and quality checks above were produced in the sandbox before the merge |
+| **Not run / unverified** | **migration `0002` has not been executed on the Ubuntu server's database** (the CI and sandbox runs used fresh databases only); deployment; HTTPS; the real `.env`; Ubuntu Docker image imports; production Argon2 load testing. No route uses the repositories yet. F5 and F3 remain hard BC-T7 prerequisites (not implemented) |
 | **Interpretations to review** | `user_agent` is sanitised and truncated, not rejected, when too long; rotation also requires the token to be unexpired; `lower(username)` is Python `lower()` on write and PostgreSQL `lower()` on comparison, so non-ASCII case folding is only partly guaranteed until BC-T9 restricts the username character set; the older case-sensitive `uq_users_username` is kept |
 
 ## BC-T3 results (2026-12-20/21, sandbox; squash-merged to `main` as `97ff061`, PR #5)
@@ -103,7 +103,7 @@ Carried over: Python dependencies are version ranges, not a lockfile; `pytest` s
 
 ## Blockers / needs from the user
 
-1. BC-T7 has hard prerequisites F5 and F3 (Argon2 concurrency and resource limits; dummy-verify warm-up and timing; see the plan), **not implemented**; review the BC-T4 draft PR; BC-T5 is **not started** and starts only when you say so. Also decide the BC-T15 Uvicorn `--proxy-headers` design (single trust boundary, see above).
+1. BC-T7 has hard prerequisites F5 and F3 (Argon2 concurrency and resource limits; dummy-verify warm-up and timing; see the plan), **not implemented**; migration `0002` has **not** been run on the Ubuntu database and its collision check aborts if existing usernames collide when lower-cased (D-030), so run and verify it there before deploying BC-T4; BC-T5 is **not started** and starts only when you say so. Also decide the BC-T15 Uvicorn `--proxy-headers` design (single trust boundary, see above).
 2. Tell me why the trust-store change (D-026) was needed, so it can be confirmed.
 3. Confirm the README dev-override Compose command (`-f docker-compose.dev.yml`) so P2-T11 can close.
 4. HTTPS: not verified. Required before production authentication is exposed to public users and before `COOKIE_SECURE=true` (D-024).
@@ -122,6 +122,6 @@ Carried over: Python dependencies are version ranges, not a lockfile; `pytest` s
 | File | State |
 |---|---|
 | PROJECT_STATUS.md | current (this update) |
-| ROADMAP.md | Phase 2: 11 checked, T11 open; Phase 3 (BC): BC-T1, BC-T2 and BC-T3 checked and merged to `main` (BC-T3 via PR #5, `97ff061`), BC-T4 checked (draft PR, unmerged), BC-T5…BC-T15 unchecked (not started); ML phase relabelled 3-ML |
+| ROADMAP.md | Phase 2: 11 checked, T11 open; Phase 3 (BC): BC-T1, BC-T2 and BC-T3 checked and merged to `main` (BC-T3 via PR #5, `97ff061`), BC-T4 checked and merged to `main` (PR #7, `7e8039f`), BC-T5…BC-T15 unchecked (not started); ML phase relabelled 3-ML |
 | DECISIONS.md | D-001…D-030; D-021, D-022, D-023, D-024 (modified), D-025, D-027, D-028, D-029, D-030 Accepted; D-026 Proposed |
 | EXPERIMENT_LOG.md | **unchanged: 0 experiments executed**, 12 planned, all NOT EXECUTED |
