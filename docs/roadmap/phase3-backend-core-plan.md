@@ -1,8 +1,8 @@
 # Phase 3 — Backend Core: Audit and Implementation Plan
 
-Status: **Plan. BC-T1 (PR #1, `b049fcf`), BC-T2 (PR #3, `3f6a8ac`) and BC-T3 (PR #5, `97ff061`) are implemented and merged to `main` (BC-T1 and BC-T2 on 2026-12-20, BC-T3 on 2026-12-22); BC-T4…BC-T15 are NOT STARTED.** Date: 2026-12-19 (status lines updated 2026-12-22).
+Status: **Plan. BC-T1 (PR #1, `b049fcf`), BC-T2 (PR #3, `3f6a8ac`) and BC-T3 (PR #5, `97ff061`) are implemented and merged to `main` (BC-T1 and BC-T2 on 2026-12-20, BC-T3 on 2026-12-22); BC-T4 is implemented on branch `bc-t4-implementation` (draft PR, unmerged); BC-T5…BC-T15 are NOT STARTED.** Date: 2026-12-19 (status lines updated 2026-12-22).
 Audited revision: GitHub `nikkhoo/NetSentinel-AI` `main` @ `c9b7128` (2026-12-15); the findings below describe that revision, not the current `main`.
-Decisions referenced are in [`/DECISIONS.md`](../../DECISIONS.md). Decision statuses as in `DECISIONS.md` (user, 2026-12-19): **Accepted:** D-023; D-024 (with modification: authentication must not be exposed to public users over plain HTTP, HTTPS verified before production authentication); D-025; D-027; D-029; D-028 (accepted, **trusted-proxy CIDR verification on the Ubuntu deployment pending**). **Proposed:** D-026 (kept Proposed; trust-store change must not be modified; reason unconfirmed). Plan and BC-T1 were reviewed on branch `review/phase3-backend-core-plan` and merged by PR #1.
+Decisions referenced are in [`/DECISIONS.md`](../../DECISIONS.md). Decision statuses as in `DECISIONS.md` (user, 2026-12-19 and 2026-12-22): **Accepted:** D-021 and D-022 (2026-12-22, text unchanged); D-030 (2026-12-22, BC-T4 details); D-023; D-024 (with modification: authentication must not be exposed to public users over plain HTTP, HTTPS verified before production authentication); D-025; D-027; D-029; D-028 (accepted, **trusted-proxy CIDR verification on the Ubuntu deployment pending**). **Proposed:** D-026 (kept Proposed; trust-store change must not be modified; reason unconfirmed). Plan and BC-T1 were reviewed on branch `review/phase3-backend-core-plan` and merged by PR #1.
 
 Scope per user directive (2026-12-19): authentication, RBAC, user management, alerts, filtering/pagination/status,
 dashboard and system endpoints, validation/security, migrations, tests. **Out of scope:** ML, PCAP/flow processing,
@@ -177,6 +177,16 @@ the phase goal, P2 optional.
 - **Behaviour:** get by id/username/email (case-insensitive), create, update, list with filters, row-lock helper (`SELECT … FOR UPDATE`) for the last-admin rule; refresh-token insert, lookup by hash, revoke one, revoke family, revoke all for user.
 - **Tests (real PostgreSQL):** up/down/up, drift test, repository CRUD, case-insensitive uniqueness, cascade of tokens on user delete.
 - **Acceptance:** migration reversible; drift test passes; repository tests pass.
+- **Approved implementation details (user, 2026-12-22; recorded as D-030):**
+  1. Usernames are case-insensitive: NFC and lower case on write, `lower(username) = lower(:v)` on lookup, unique index `uq_users_username_lower`. Migration `0002` stops with an explicit error if existing usernames collide when lower-cased; it never merges, renames or rewrites accounts (the older case-sensitive `uq_users_username` is kept).
+  2. `refresh_tokens.replaced_by` is a self-FK to `refresh_tokens.id`, `ON DELETE SET NULL`; an index `ix_refresh_tokens_replaced_by` is added because the parent delete scans it.
+  3. `UserRepository.record_failed_login` and `reset_failed_logins` are atomic single statements that leave `updated_at` unchanged; lockout policy stays in BC-T7.
+  4. Repositories flush and never commit (duplicates are detected inside a savepoint); services own the commit. The BC-T5 audit writer keeps its own short transaction (F12).
+  5. `user_agent`: control characters and lone surrogates removed, cut to 1024 characters, plus a database CHECK.
+  6. `RefreshTokenRepository.rotate` claims the old token with one `UPDATE … WHERE revoked_at IS NULL AND expires_at > :now`; a concurrent rotation blocks on the row lock and is reported `REUSED`. `revoke`, `revoke_family` and `revoke_all_for_user` are conditional updates. Reuse handling (revoking the family, auditing) is BC-T7 policy. **All or nothing on failure (added 2026-12-23 after review of PR #7):** the claim, the successor insert and the `replaced_by` link run in one savepoint owned by `rotate()`; any exception rolls the whole rotation back, so a caller that catches it and commits cannot persist a revocation without a successor. The caller's own transaction is neither committed nor rolled back by `rotate()`.
+  7. Lists use an allow-listed sort (`username`, `email`, `created_at`, `last_login_at`, with an id tie-break), escaped `LIKE` search (at most 100 characters) and `limit` of 1 to `MAX_PAGE_SIZE`; locks (`lock_users`, `lock_admins`) take rows in ascending id order, with an optional `NOWAIT`.
+  8. `UserRead` has no hash field and forbids extra fields. The repositories accept only an Argon2id hash string and only a 64-character lower-case hex token digest.
+- **Status (2026-12-22):** implemented on branch `bc-t4-implementation` (migration revision `0002`); **draft PR, unmerged**; results in `PROJECT_STATUS.md`. **Deviations to review:** an overlong `user_agent` is truncated, not rejected; rotation also requires the token to be unexpired; the new `replaced_by` index; `tests/conftest.py` gained `migrated_engine` and `db_session` fixtures. **Unverified:** migration `0002` on the Ubuntu database, deployment, HTTPS, the real `.env`. **Residual risk:** case folding differs between Python `lower()` (write) and PostgreSQL `lower()` (compare) for some non-ASCII characters, so BC-T9 should restrict the username character set.
 
 ### BC-T5 — Audit and system-event services (P0)
 - **Depends on:** BC-T4.
@@ -290,7 +300,7 @@ the phase goal, P2 optional.
 | Revision | Content | Reversible | Verified by |
 |---|---|---|---|
 | `0001` (exists, verified) | roles (seeded), users, refresh_tokens, audit_logs, system_events, app_settings | yes | CI + local |
-| `0002` (BC-T4) | `users.must_change_password`, `refresh_tokens.replaced_by`, `refresh_tokens.user_agent` | yes | up/down/up + drift |
+| `0002` (BC-T4) | `users.must_change_password`, unique `lower(username)`, `refresh_tokens.replaced_by` (self-FK, `ON DELETE SET NULL`, indexed), `refresh_tokens.user_agent` (1024-character CHECK) | yes | up/down/up + drift |
 | `0003` (BC-T10) | `security_alerts`, `alert_activity`, indexes, checks | yes | up/down/up + drift + constraint tests |
 
 Later migrations (flows, ingestion jobs, model versions) will add the FK constraints deferred in D-025. Production
@@ -330,4 +340,5 @@ skipped; time-dependent behaviour (lockout, token expiry) uses an injectable clo
 | **Unverified** | `pre-commit` hooks never executed; **any HTTPS deployment** (the Ubuntu HTTP deployment on port 8080 is user-reported 2026-12-19 and not independently verified); proxy-header behaviour on your server (D-028 pending) and the BC-T15 Uvicorn `--proxy-headers` design (unresolved) |
 | **Blocked** | nothing; the LICENSE decision was made (placeholder) and applied on `main` (`b049fcf`); BC-T3 was merged as `97ff061` |
 | **Implemented, merged** | BC-T1 (PR #1, `b049fcf`; CI success); BC-T2 (PR #3, `3f6a8ac`; CI success); BC-T3 (PR #5, `97ff061`; CI success) |
-| **Not started** | BC-T4…BC-T15 |
+| **Implemented, unmerged** | BC-T4 (branch `bc-t4-implementation`, draft PR; migration `0002`) |
+| **Not started** | BC-T5…BC-T15 |

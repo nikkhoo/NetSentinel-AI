@@ -40,13 +40,14 @@ erDiagram
     USERS {
         uuid id PK
         text email "unique on lower(email)"
-        text username UK
+        text username "unique on lower(username); stored lower-case (D-030)"
         text password_hash
         smallint role_id FK
         boolean is_active
         int failed_login_count
         timestamptz locked_until
         timestamptz last_login_at
+        boolean must_change_password "default false (migration 0002)"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -57,6 +58,8 @@ erDiagram
         uuid family_id
         timestamptz expires_at
         timestamptz revoked_at
+        uuid replaced_by FK "self-reference, ON DELETE SET NULL (migration 0002)"
+        text user_agent "untrusted, at most 1024 characters (migration 0002)"
         timestamptz created_at
     }
     NETWORK_INTERFACES {
@@ -236,8 +239,8 @@ erDiagram
 
 | Table | Index | Purpose |
 |---|---|---|
-| users | unique `lower(email)`, unique `username` | login, uniqueness |
-| refresh_tokens | unique `token_hash`; `(user_id)`; `(expires_at)` | rotation, cleanup |
+| users | unique `lower(email)`, unique `lower(username)` (and the older unique `username`) | login, case-insensitive uniqueness (D-030) |
+| refresh_tokens | unique `token_hash`; `(user_id)`; `(family_id)`; `(expires_at)`; `(replaced_by)` | rotation, reuse detection, cleanup |
 | traffic_flows | `(start_time DESC)`; `(src_ip, start_time)`; `(dst_ip, start_time)`; `(ingestion_job_id)`; `(protocol, dst_port)` | time ranges, IP search, per-job drill-down |
 | security_alerts | `(status, severity, detected_at DESC)`; `(detected_at DESC)`; `(attack_category)`; `(flow_id)`; `(model_version_id)`; partial `WHERE status IN ('new','acknowledged','investigating')` for "active alerts" | dashboard and list filters |
 | alert_activity | `(alert_id, created_at)` | history |
