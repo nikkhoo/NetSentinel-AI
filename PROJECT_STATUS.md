@@ -32,9 +32,9 @@ Last updated: **2026-12-22** · open draft PR for BC-T4 (branch `bc-t4-implement
 | Check | Result |
 |---|---|
 | Migration | revision `0002` (down_revision `0001`): `users.must_change_password`, unique `lower(username)`, `refresh_tokens.replaced_by` (self-FK, `ON DELETE SET NULL`, indexed), `refresh_tokens.user_agent` with a 1024-character CHECK. It **aborts with an explicit error if usernames collide when lower-cased** and never merges or rewrites accounts |
-| `pytest` with local PostgreSQL 16 | **362 passed, 0 skipped** (baseline 304 + 58 new: 7 migration, 29 users, 22 refresh tokens) |
-| `pytest` without a database | 299 passed, **63 skipped** (skipped is not passed) |
-| Concurrency | two-connection tests: a second rotation waits on the row lock and is reported REUSED; exactly 1 of 8 simultaneous rotations succeeds; two simultaneous revokes cannot both win. A mutation check (removing `revoked_at IS NULL`) made 4 tests fail, then the code was restored |
+| `pytest` with local PostgreSQL 16 | **367 passed, 0 skipped** (baseline 304 + 63 new: 7 migration, 29 users, 27 refresh tokens) |
+| `pytest` without a database | 299 passed, **68 skipped** (skipped is not passed) |
+| Concurrency | two-connection tests: a second rotation waits on the row lock and is reported REUSED; exactly 1 of 8 simultaneous rotations succeeds; two simultaneous revokes cannot both win. A mutation check (removing `revoked_at IS NULL`) made 4 tests fail, then the code was restored. **Atomicity fix (review of PR #7, 2026-12-23):** `rotate()` runs its claim, insert and link in one savepoint; 4 new failure-path tests (duplicate successor hash then commit, checked on the same and on a fresh session; failure at the link update; failure after the insert; retry after a failed attempt) failed on the code before the fix and pass after it, and a test confirms the NOT_FOUND, REUSED, EXPIRED and ROTATED results are unchanged |
 | `ruff check`, `ruff format --check`, strict `mypy` (48 files) | clean |
 | `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |
 | `docker compose config -q` (base, dev, prod) | valid, with dummy environment values; `.env` not read |

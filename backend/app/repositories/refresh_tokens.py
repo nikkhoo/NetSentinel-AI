@@ -151,6 +151,14 @@ class RefreshTokenRepository:
         expires_at > :now``. A concurrent rotation of the same token blocks on that row lock and, once the
         winner commits, matches no row: it is classified REUSED and nothing is inserted. The caller
         commits (or rolls back) the surrounding transaction.
+
+        **All or nothing, even if the caller swallows an error:** the claim, the successor insert and the
+        ``replaced_by`` link run inside one SAVEPOINT owned by this method. If anything raises after the
+        mutation starts (a duplicate successor hash, a failed link, a database error), the savepoint is
+        rolled back, so the old token is active again and no successor exists; the exception then
+        propagates. A caller that catches it and commits the outer transaction therefore cannot persist a
+        revocation without a successor. This method never commits or rolls back the caller's own
+        transaction, and it writes nothing for NOT_FOUND, REUSED and EXPIRED.
         """
         old_hash = _require_token_hash(token_hash)
         new_hash = _require_token_hash(new_token_hash)
@@ -160,17 +168,33 @@ class RefreshTokenRepository:
         if _require_aware(new_expires_at, "new_expires_at") <= now:
             raise ValueError("new_expires_at must be in the future")
 
-        claimed = self._session.execute(
-            update(RefreshToken)
-            .where(
-                RefreshToken.token_hash == old_hash,
-                RefreshToken.revoked_at.is_(None),
-                RefreshToken.expires_at > now,
-            )
-            .values(revoked_at=now)
-            .returning(RefreshToken.id, RefreshToken.user_id, RefreshToken.family_id)
-            .execution_options(synchronize_session="fetch")
-        ).one_or_none()
+        with self._session.begin_nested():  # SAVEPOINT: the whole rotation succeeds or leaves no trace
+            claimed = self._session.execute(
+                update(RefreshToken)
+                .where(
+                    RefreshToken.token_hash == old_hash,
+                    RefreshToken.revoked_at.is_(None),
+                    RefreshToken.expires_at > now,
+                )
+                .values(revoked_at=now)
+                .returning(RefreshToken.id, RefreshToken.user_id, RefreshToken.family_id)
+                .execution_options(synchronize_session="fetch")
+            ).one_or_none()
+
+            if claimed is not None:
+                successor = self.insert(
+                    user_id=claimed.user_id,
+                    token_hash=new_hash,
+                    family_id=claimed.family_id,
+                    expires_at=new_expires_at,
+                    user_agent=user_agent,
+                )
+                self._session.execute(
+                    update(RefreshToken)
+                    .where(RefreshToken.id == claimed.id)
+                    .values(replaced_by=successor.id)
+                    .execution_options(synchronize_session="fetch")
+                )
 
         if claimed is None:
             existing = self._session.execute(
@@ -183,17 +207,4 @@ class RefreshTokenRepository:
             status = RotationStatus.REUSED if existing.revoked_at is not None else RotationStatus.EXPIRED
             return RotationResult(status, existing.user_id, existing.family_id)
 
-        successor = self.insert(
-            user_id=claimed.user_id,
-            token_hash=new_hash,
-            family_id=claimed.family_id,
-            expires_at=new_expires_at,
-            user_agent=user_agent,
-        )
-        self._session.execute(
-            update(RefreshToken)
-            .where(RefreshToken.id == claimed.id)
-            .values(replaced_by=successor.id)
-            .execution_options(synchronize_session="fetch")
-        )
         return RotationResult(RotationStatus.ROTATED, claimed.user_id, claimed.family_id, successor)

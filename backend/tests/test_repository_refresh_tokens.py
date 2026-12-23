@@ -213,6 +213,123 @@ def test_rotation_argument_checks(db_session: Session) -> None:
         repo.rotate(token_hash=h("a"), new_token_hash=h("b"), new_expires_at=NOW, now=NOW)
 
 
+# ---- all-or-nothing rotation (D-030): a failure undoes the whole rotation, even if the caller commits ----
+
+
+def _snapshot(session: Session) -> dict[str, tuple[bool, bool]]:
+    """token label -> (revoked?, has a successor?) for every row, read straight from the database."""
+    session.expire_all()
+    rows = session.execute(select(RefreshToken)).scalars().all()
+    return {t.token_hash[:8]: (t.revoked_at is not None, t.replaced_by is not None) for t in rows}
+
+
+def _failing_session_call(monkeypatch: pytest.MonkeyPatch, session: Session, where: str) -> None:
+    """Make one step of rotate() raise: the ``replaced_by`` link UPDATE, or the refresh after the insert."""
+    if where == "link":
+        real_execute = session.execute
+
+        def execute(statement: object, *args: object, **kwargs: object) -> object:
+            if "replaced_by" in str(statement) and str(statement).lstrip().upper().startswith("UPDATE"):
+                raise RuntimeError("simulated failure while linking replaced_by")
+            return real_execute(statement, *args, **kwargs)  # type: ignore[call-overload]
+
+        monkeypatch.setattr(session, "execute", execute)
+    else:
+
+        def refresh(*_: object, **__: object) -> None:
+            raise RuntimeError("simulated failure after the successor insert")
+
+        monkeypatch.setattr(session, "refresh", refresh)
+
+
+def test_failed_successor_insert_rolls_back_the_claim_even_if_the_caller_commits(
+    migrated_engine: Engine,
+) -> None:
+    with Session(migrated_engine) as setup:
+        user = _user(setup, "atomic")
+        _issue(setup, user, "old")
+        _issue(setup, user, "other")  # its hash will collide with the successor's
+        setup.commit()
+        user_id = user.id
+    with Session(migrated_engine) as session:
+        bystander = RefreshTokenRepository(session).insert(  # uncommitted work of the caller
+            user_id=user_id, token_hash=h("bystander"), family_id=uuid.uuid4(), expires_at=LATER
+        )
+        with pytest.raises(IntegrityError):
+            _rotate(session, "old", "other")  # the successor hash already exists
+        # the caller swallows the error and carries on, which used to commit a revocation without a successor
+        assert session.in_transaction()  # rotate() did not roll back or close the caller's transaction
+        same_session = _snapshot(session)
+        session.commit()
+        assert bystander.token_hash == h("bystander")
+    assert same_session[h("old")[:8]] == (False, False)  # old token still active, no successor
+    # a fresh database session sees the persisted state
+    with Session(migrated_engine) as fresh:
+        persisted = _snapshot(fresh)
+        assert persisted == {
+            h("old")[:8]: (False, False),
+            h("other")[:8]: (False, False),
+            h("bystander")[:8]: (False, False),  # the caller's own earlier work was kept and committed
+        }
+        assert RefreshTokenRepository(fresh).get_by_hash(h("old")).revoked_at is None  # type: ignore[union-attr]
+        assert fresh.execute(select(func.count(RefreshToken.id))).scalar_one() == 3  # no successor added
+
+
+@pytest.mark.parametrize("where", ["link", "refresh"])
+def test_a_failure_after_the_claim_rolls_back_the_whole_rotation(
+    migrated_engine: Engine, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    with Session(migrated_engine) as setup:
+        _issue(setup, _user(setup, "atomic2"), "old")
+        setup.commit()
+    with Session(migrated_engine) as session:
+        _failing_session_call(monkeypatch, session, where)
+        with pytest.raises(RuntimeError, match="simulated failure"):
+            _rotate(session, "old", "successor")
+        monkeypatch.undo()  # the caller catches the error and commits what is left
+        assert session.in_transaction()
+        assert _snapshot(session) == {h("old")[:8]: (False, False)}
+        session.commit()
+    with Session(migrated_engine) as fresh:
+        assert _snapshot(fresh) == {h("old")[:8]: (False, False)}
+        old = RefreshTokenRepository(fresh).get_by_hash(h("old"))
+        assert old is not None and old.revoked_at is None and old.replaced_by is None
+        assert RefreshTokenRepository(fresh).get_by_hash(h("successor")) is None
+
+
+def test_the_same_token_can_be_rotated_after_a_failed_attempt(migrated_engine: Engine) -> None:
+    with Session(migrated_engine) as setup:
+        user = _user(setup, "retry")
+        _issue(setup, user, "old")
+        _issue(setup, user, "other")
+        setup.commit()
+    with Session(migrated_engine) as session:
+        with pytest.raises(IntegrityError):
+            _rotate(session, "old", "other")
+        retry = _rotate(session, "old", "fresh-hash")  # same transaction, no rollback in between
+        assert retry.status is RotationStatus.ROTATED and retry.new_token is not None
+        session.commit()
+    with Session(migrated_engine) as fresh:
+        assert _snapshot(fresh)[h("old")[:8]] == (True, True)
+        assert fresh.execute(select(func.count(RefreshToken.id))).scalar_one() == 3
+
+
+def test_rotation_outcomes_without_a_failure_are_unchanged(db_session: Session) -> None:
+    """The savepoint must not change the NOT_FOUND, REUSED, EXPIRED or ROTATED results or side effects."""
+    user = _user(db_session, "same")
+    _issue(db_session, user, "live")
+    _issue(db_session, user, "short", expires_at=NOW + timedelta(minutes=5))
+    assert _rotate(db_session, "missing", "n1").status is RotationStatus.NOT_FOUND
+    assert _rotate(db_session, "short", "n2", now=NOW + timedelta(hours=1)).status is RotationStatus.EXPIRED
+    assert _rotate(db_session, "live", "n3").status is RotationStatus.ROTATED
+    assert _rotate(db_session, "live", "n4", now=NOW + timedelta(seconds=1)).status is RotationStatus.REUSED
+    assert _snapshot(db_session) == {
+        h("live")[:8]: (True, True),
+        h("short")[:8]: (False, False),
+        h("n3")[:8]: (False, False),
+    }
+
+
 # ---- concurrency on two independent connections --------------------------------------------------
 
 
