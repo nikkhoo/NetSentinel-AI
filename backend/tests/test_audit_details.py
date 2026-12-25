@@ -318,3 +318,67 @@ def test_dropped_keys_metadata_only_names_safe_keys() -> None:
 )
 def test_secret_spans_are_found_anywhere_in_a_string_value(text: str) -> None:
     assert sanitize_details({"note": text}) == {"note": REDACTED}
+
+
+# ---- collision order for distinct keys with the same str() (second review of PR #9) -----------------
+
+
+def test_int_and_str_keys_with_the_same_text_are_order_independent() -> None:
+    forward = sanitize_details({1: "integer", "1": "string"})
+    backward = sanitize_details({"1": "string", 1: "integer"})
+    assert forward == backward
+    assert forward is not None
+    assert sorted(forward) == ["1", "1#2"]  # unique output keys, stable suffix
+    assert sorted(forward.values()) == ["integer", "string"]  # each value exactly once
+    assert forward == {"1": "integer", "1#2": "string"}  # int sorts before str by type name, always
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        (None, "None"),
+        (True, "True"),
+        (2.5, "2.5"),
+        (uuid.UUID(int=7), str(uuid.UUID(int=7))),
+        (b"x", "b'x'"),
+        (_Color.RED, str(_Color.RED)),
+        (1, "1", "1\x00"),
+    ],
+)
+def test_distinct_keys_with_equal_text_keep_every_value_in_any_order(keys: tuple[object, ...]) -> None:
+    import itertools
+
+    outputs = []
+    for order in itertools.permutations(range(len(keys))):
+        outputs.append(sanitize_details({keys[i]: f"v{i}" for i in order}))
+    assert all(o == outputs[0] for o in outputs)
+    assert outputs[0] is not None
+    assert sorted(outputs[0].values()) == sorted(f"v{i}" for i in range(len(keys)))
+    assert len(outputs[0]) == len(keys)
+
+
+def test_equal_text_keys_with_different_nested_values_stay_attached_to_their_type() -> None:
+    a = sanitize_details({1: {"n": 1}, "1": {"n": 2}})
+    b = sanitize_details({"1": {"n": 2}, 1: {"n": 1}})
+    assert a == b == {"1": {"n": 1}, "1#2": {"n": 2}}
+
+
+def test_equal_text_keys_of_one_type_are_ordered_by_their_sanitised_value() -> None:
+    class Key:
+        def __str__(self) -> str:
+            return "same"
+
+        def __repr__(self) -> str:
+            return f"Key(password={SECRET})"
+
+    one, two = Key(), Key()
+    a = sanitize_details({one: "a", two: "b"})
+    b = sanitize_details({two: "b", one: "a"})
+    assert a == b == {"same": "a", "same#2": "b"}
+    assert SECRET not in json.dumps(a)
+
+
+def test_equal_text_secret_keys_are_still_redacted_and_ordered() -> None:
+    a = sanitize_details({1: "x", "1": "y", "password": SECRET, f"Bearer {SECRET}": "z"})
+    b = sanitize_details({f"Bearer {SECRET}": "z", "password": SECRET, "1": "y", 1: "x"})
+    assert a == b and a is not None and SECRET not in json.dumps(a)

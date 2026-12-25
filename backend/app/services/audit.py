@@ -28,8 +28,8 @@ Details (``sanitize_details``)
   under an innocent key. The same patterns are searched for *anywhere* in a string value (whole value
   redacted) and in a **key name** (the key is replaced by ``[REDACTED_KEY]``, so a credential in a key never
   reaches the database, the log or ``_dropped_keys``). Keys that end up with the same name get a stable
-  ``#2``, ``#3`` … suffix in sorted order of their original text, so the result does not depend on
-  insertion order.
+  ``#2``, ``#3`` … suffix in sorted order of (name, ``str(key)``, key type name, sanitised value) - never
+  ``repr(key)`` - so the result does not depend on insertion order, even for ``1`` and ``"1"``.
   The patterns have no word boundary before ``bearer``/``basic`` (so ``xBearer …`` is caught) and also
   match harmless text such as the key ``basic info``; that over-redaction is accepted.
 - Every string is first capped at 2048 characters (a ``…`` marks the cut), every container at 100 items and
@@ -210,20 +210,30 @@ def _safe_key(key: object) -> str:
 
 
 def _safe_mapping(value: Mapping[Any, Any], depth: int) -> dict[str, Any]:
-    # Deterministic order: by safe name, then by the full original key text (never stored or logged).
-    keyed = sorted(
-        ((_safe_key(k), str(k), k, v) for k, v in value.items()),
-        key=lambda t: (t[0], t[1]),
-    )
+    # Deterministic order, independent of insertion order. Ties are broken by data that is safe to use:
+    # the sanitised name, the key's str() and its *type name* (never repr()), and finally the already
+    # sanitised value. Two entries that still tie have identical names and identical values, so their
+    # relative order cannot change the output.
+    entries = [
+        (
+            _safe_key(k),
+            str(k),
+            type(k).__qualname__,
+            _canonical(safe_value := REDACTED if is_secret_key(k) else _safe(v, depth + 1)),
+            safe_value,
+        )
+        for k, v in value.items()
+    ]
+    entries.sort(key=lambda e: e[:4])
     out: dict[str, Any] = {}
-    for name, _text, original_key, item in keyed[:MAX_ITEMS]:
+    for name, _text, _type, _canon, safe_value in entries[:MAX_ITEMS]:
         unique, n = name, 1
         while unique in out:  # keys that sanitise to the same name get a stable numeric suffix
             n += 1
             unique = f"{name}#{n}"
-        out[unique] = REDACTED if is_secret_key(original_key) else _safe(item, depth + 1)
-    if len(keyed) > MAX_ITEMS:
-        out["_more_keys"] = len(keyed) - MAX_ITEMS
+        out[unique] = safe_value
+    if len(entries) > MAX_ITEMS:
+        out["_more_keys"] = len(entries) - MAX_ITEMS
     return out
 
 
