@@ -34,6 +34,7 @@ RULES = (
         "security primitives are below services and know nothing of HTTP or the database",
     ),
     Rule("backend/app/repositories", ("app.api", "app.services"), "repositories sit below services"),
+    Rule("backend/app/services", ("app.api",), "services sit below the API"),
     Rule("backend/app/api", ("app.repositories", "app.models"), "API talks to services, not the DB layer"),
 )
 
@@ -108,3 +109,17 @@ def test_security_package_boundary_is_enforced(tmp_path: Path) -> None:
     found = find_violations(tmp_path)
     assert len(found) == 4
     assert all("security primitives are below services" in v and "bad.py" in v for v in found)
+
+
+def test_services_package_boundary_is_enforced(tmp_path: Path) -> None:
+    """Demonstrates app/services cannot import the API layer but may use repositories, models and core."""
+    svc = tmp_path / "backend" / "app" / "services"
+    svc.mkdir(parents=True)
+    (svc / "bad.py").write_text("from app.api.deps import client_ip\n")
+    (svc / "good.py").write_text(
+        "from app.repositories.users import UserRepository\nfrom app.models.auth import User\n"
+        "from app.core.config import Settings\nfrom app.security.passwords import hash_password\n"
+    )
+    found = find_violations(tmp_path)
+    assert len(found) == 1
+    assert all("services sit below the API" in v and "bad.py" in v for v in found)
