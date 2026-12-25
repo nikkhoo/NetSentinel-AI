@@ -27,7 +27,7 @@ Last updated: **2026-12-23** · GitHub `main` @ `7e8039f` (PR #7, BC-T4, squash-
 - Proxy-header / real-client-IP behaviour on your server (relevant to BC-T7/T15, D-028). BC-T2 implements the resolution logic and tests it in-process only.
 - **Unresolved design (BC-T15):** how BC-T2's trusted-proxy client-IP resolution interacts with Uvicorn's `--proxy-headers`. Uvicorn defaults to proxy headers **on** (allow-list `127.0.0.1,::1` or `FORWARDED_ALLOW_IPS`) and rewrites the ASGI peer before BC-T2's trust check. Decision needed: a single trust boundary (disable Uvicorn's rewrite and let BC-T2 resolve, or let Uvicorn resolve with an allow-list identical to `TRUSTED_PROXY_CIDRS`). Not decided; Dockerfile and Compose are unchanged.
 
-## BC-T5 results (2026-12-24, sandbox; draft PR, not merged)
+## BC-T5 results (2026-12-24/25, sandbox; PR #9 open, Draft, not merged; latest reviewed commit `f4640a869bec089952a28179e2929d479effadce`)
 
 | Check | Result |
 |---|---|
@@ -37,9 +37,9 @@ Last updated: **2026-12-23** · GitHub `main` @ `7e8039f` (PR #7, BC-T4, squash-
 | `mypy` strict (`backend/app ml/netsentinel_ml traffic/netsentinel_traffic tests`) | clean |
 | `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |
 | `docker compose config -q` base, dev, prod (dummy variables; no `.env` read) | valid |
-| Mutation checks (no recursion, no size cap, no commit, `authorization` unscrubbed, exception text logged) | each made tests fail; restored afterwards |
+| Mutation checks (no recursion, no size cap, no commit, `authorization` unscrubbed, exception text logged, key/message redaction off, old collision tie-break) | each made tests fail; restored afterwards |
 
-Not verified: GitHub Actions for this PR (until it reports), Docker image builds, migration `0002` on the Ubuntu database, deployment, HTTPS, the real `.env`. No migration, dependency, route or authentication change. F3 and F5 remain hard BC-T7 prerequisites.
+GitHub Actions: the pull_request run **51759451813** on `f4640a8` passed all four jobs (frontend, backend, audit, compose-smoke; `audit` is advisory). PR #9 remains **open, in Draft and unmerged**, so BC-T5 stays unchecked in `ROADMAP.md` until it is merged into `main`. Review fixes since the first commit: secrets in audit key names and system-event messages (`68211e4`) and insertion-order-independent key-collision ordering (`f4640a8`). Not verified: Docker image builds, Ubuntu production image imports, migration `0002` on the Ubuntu database, deployment, HTTPS, the real `.env`. No migration, dependency, route or authentication change. F3 and F5 remain hard BC-T7 prerequisites.
 
 ## BC-T4 results (2026-12-22/23, sandbox; squash-merged to `main` as `7e8039f`, PR #7)
 
