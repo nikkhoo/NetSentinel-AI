@@ -150,3 +150,82 @@ def test_base_exceptions_propagate() -> None:
 
     with pytest.raises(KeyboardInterrupt):
         SystemEventService(interrupt).record(level="info", component="c", message="m")
+
+
+# ---- secrets inside the message (review of PR #9) ---------------------------------------------------
+
+_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl"
+_ARGON = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHQ$aGFzaGhhc2g"
+_LEAKS = {
+    "bearer": ("login failed, header was Authorization: Bearer abcDEF123456.tokenpart ok", "abcDEF123456"),
+    "basic": ("sent Basic dXNlcjpwYXNzd29yZA== to upstream", "dXNlcjpwYXNz"),
+    "jwt": (f"token {_JWT} rejected", "eyJhbGciOiJIUzI1NiJ9"),
+    "argon": (f"stored hash {_ARGON} mismatched", "c2FsdHNhbHQ"),
+}
+
+
+@pytest.mark.parametrize("name", list(_LEAKS))
+def test_message_secrets_are_absent_from_log_and_database(
+    factory: sessionmaker[Session], caplog: pytest.LogCaptureFixture, name: str
+) -> None:
+    message, fragment = _LEAKS[name]
+    with caplog.at_level(logging.DEBUG, logger="netsentinel.system_events"):
+        assert SystemEventService(factory).record(level="error", component=f"auth {message}", message=message)
+    (row,) = _rows(factory)
+    assert fragment not in row.message and fragment not in row.component
+    assert "[REDACTED]" in row.message
+    assert fragment not in caplog.text and fragment not in str([r.__dict__ for r in caplog.records])
+    assert row.message.split("[REDACTED]")[0] in message  # surrounding text is kept
+
+
+def test_message_secrets_are_absent_from_failure_path_logs(caplog: pytest.LogCaptureFixture) -> None:
+    def boom() -> Session:
+        raise OperationalError("INSERT", {"m": _LEAKS["bearer"][0]}, Exception(_LEAKS["jwt"][0]))
+
+    with caplog.at_level(logging.DEBUG, logger="netsentinel.system_events"):
+        for level in ("info", "critical"):
+            assert SystemEventService(boom).record(
+                level=level, component=_ARGON, message=" ".join(m for m, _ in _LEAKS.values())
+            ) is False  # fmt: skip
+    assert len(caplog.records) == 4  # two mirrors and two persist failures
+    for _, fragment in _LEAKS.values():
+        assert fragment not in caplog.text
+    assert _ARGON not in caplog.text
+
+
+def test_invalid_level_path_does_not_log_the_message(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG, logger="netsentinel.system_events"):
+        assert SystemEventService(lambda: None).record(  # type: ignore[arg-type,return-value]
+            level="fatal", component="c", message=_LEAKS["bearer"][0]
+        ) is False  # fmt: skip
+    assert "abcDEF123456" not in caplog.text
+
+
+def test_server_side_write_failure_does_not_log_the_message(
+    migrated_engine: Engine, factory: sessionmaker[Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    with migrated_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE system_events ADD CONSTRAINT never CHECK (message !~ 'REDACTED')"))
+    with caplog.at_level(logging.DEBUG, logger="netsentinel.system_events"):
+        assert (
+            SystemEventService(factory).record(level="error", component="c", message=_LEAKS["bearer"][0])
+            is False
+        )
+    assert _rows(factory) == [] and "abcDEF123456" not in caplog.text
+
+
+def test_a_secret_straddling_the_length_cap_is_redacted_before_cutting(
+    factory: sessionmaker[Session],
+) -> None:
+    message = "x" * 990 + " Bearer abcDEF123456.tokenpart"
+    assert SystemEventService(factory).record(level="info", component="c", message=message)
+    (row,) = _rows(factory)
+    assert "abcDEF" not in row.message and "Bearer" not in row.message and len(row.message) <= 1000
+
+
+def test_message_limit_and_cleaning_still_apply_after_redaction(factory: sessionmaker[Session]) -> None:
+    assert SystemEventService(factory).record(
+        level="info", component="c", message="ok\x00 Bearer abcdefgh1234 " + "y" * 3000
+    )
+    (row,) = _rows(factory)
+    assert "\x00" not in row.message and len(row.message) == 1000 and row.message.startswith("ok [REDACTED]")

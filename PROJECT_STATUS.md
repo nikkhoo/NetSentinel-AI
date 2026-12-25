@@ -31,8 +31,8 @@ Last updated: **2026-12-23** · GitHub `main` @ `7e8039f` (PR #7, BC-T4, squash-
 
 | Check | Result |
 |---|---|
-| `pytest backend/tests tests` with PostgreSQL 16 | **466 passed** (was 367) |
-| Same without a database | 360 passed, 106 skipped (skipped is not passed) |
+| `pytest backend/tests tests` with PostgreSQL 16 | **491 passed** (was 367) |
+| Same without a database | 378 passed, 113 skipped (skipped is not passed) |
 | `ruff check .`, `ruff format --check .` | clean |
 | `mypy` strict (`backend/app ml/netsentinel_ml traffic/netsentinel_traffic tests`) | clean |
 | `pip-audit -r backend/requirements/base.txt` | no known vulnerabilities |

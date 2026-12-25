@@ -223,3 +223,98 @@ def test_caller_cannot_forge_or_hide_truncation_markers() -> None:
 def test_secrets_never_survive_truncation_either() -> None:
     result = sanitize_details({"password": SECRET, "blob": "x" * 50_000, "nested": {"token": SECRET}})
     assert result is not None and SECRET not in json.dumps(result)
+
+
+# ---- secrets inside key names (review of PR #9) ------------------------------------------------------
+
+_BEARER = "Bearer abcDEF123456.part"
+_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl"
+_ARGON = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHQ$aGFzaGhhc2g"
+_UNSAFE_KEYS = {
+    "bearer": (f"Authorization: {_BEARER}", "abcDEF123456"),
+    "jwt": (f"session {_JWT}", "eyJhbGciOiJIUzI1NiJ9"),
+    "argon": (f"hash={_ARGON}", "c2FsdHNhbHQ"),
+    "basic": ("Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNz"),
+}
+
+
+@pytest.mark.parametrize("name", list(_UNSAFE_KEYS))
+def test_credentials_in_key_names_never_reach_the_output(name: str) -> None:
+    key, fragment = _UNSAFE_KEYS[name]
+    result = sanitize_details({key: "v", "nested": {key: [{key: "w"}]}, "ok": 1})
+    assert result is not None
+    text = json.dumps(result, ensure_ascii=False)
+    assert fragment not in text and key not in text
+    assert result["[REDACTED_KEY]"] == "v" or result["[REDACTED_KEY]"] == REDACTED
+    assert result["ok"] == 1
+
+
+def test_a_secret_in_a_key_cut_by_the_key_cap_is_still_detected() -> None:
+    key = "x" * 60 + _BEARER  # the 64-character cap would otherwise cut the credential in half
+    result = sanitize_details({key: 1})
+    assert result == {"[REDACTED_KEY]": 1}
+
+
+def test_unsafe_keys_inside_lists_tuples_and_sets_are_sanitised() -> None:
+    key = f"Authorization: {_BEARER}"
+    result = sanitize_details({"l": [{key: 1}], "t": ({key: 2},)})
+    assert "abcDEF123456" not in json.dumps(result)
+
+
+def test_key_collisions_get_stable_suffixes_and_do_not_lose_data() -> None:
+    keys = [f"a{_BEARER}", f"b{_BEARER}", f"c{_JWT}"]
+    forward = sanitize_details({k: i for i, k in enumerate(keys)})
+    backward = sanitize_details({k: i for i, k in reversed(list(enumerate(keys)))})
+    assert forward == backward
+    assert forward is not None
+    assert sorted(forward) == ["[REDACTED_KEY]", "[REDACTED_KEY]#2", "[REDACTED_KEY]#3"]
+    assert sorted(forward.values()) == [0, 1, 2]
+
+
+def test_values_stay_attached_to_the_same_keys_across_orderings() -> None:
+    a = sanitize_details({f"x{_BEARER}": "first", f"y{_BEARER}": "second"})
+    b = sanitize_details({f"y{_BEARER}": "second", f"x{_BEARER}": "first"})
+    assert a == b == {"[REDACTED_KEY]": "first", "[REDACTED_KEY]#2": "second"}
+
+
+def test_capped_key_collisions_no_longer_overwrite_each_other() -> None:
+    result = sanitize_details({"k" * 64 + "1": "one", "k" * 64 + "2": "two"})
+    assert result == {"k" * 64: "one", "k" * 64 + "#2": "two"}
+
+
+def test_a_suffixed_name_never_collides_with_a_real_key() -> None:
+    result = sanitize_details({f"a{_BEARER}": 1, f"b{_BEARER}": 2, "[REDACTED_KEY]#2": 3})
+    assert result is not None and sorted(result.values()) == [1, 2, 3] and len(result) == 3
+
+
+def test_unsafe_keys_are_absent_after_truncation_including_dropped_keys() -> None:
+    payload: dict[str, object] = {f"k{i:03d}{_BEARER}{i}": "v" * 200 for i in range(40)}
+    payload.update({f"z{i:03d}{_JWT}": "v" * 200 for i in range(40)})
+    payload.update({f"zz{i:03d}{_ARGON}": "v" * 200 for i in range(40)})
+    payload["Authorization"] = "x"
+    result = sanitize_details(payload)
+    assert result is not None and result["_truncated"] is True
+    text = json.dumps(result, ensure_ascii=False)
+    for fragment in ("abcDEF123456", "eyJhbGciOiJIUzI1NiJ9", "c2FsdHNhbHQ", "$argon2"):
+        assert fragment not in text
+    encoded = json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    assert len(encoded) <= MAX_DETAILS_BYTES and json.loads(encoded) == result
+    assert all(k.startswith(("[REDACTED_KEY]", "_", "Authorization")) for k in result)
+    assert sanitize_details(payload) == result  # deterministic
+
+
+def test_dropped_keys_metadata_only_names_safe_keys() -> None:
+    payload = {f"ok{i:03d}": "v" * 200 for i in range(100)}
+    payload[f"zzz {_BEARER}"] = "v" * 200
+    result = sanitize_details(payload)
+    assert result is not None and "_dropped_keys" in result
+    assert "abcDEF123456" not in json.dumps(result)
+    assert "[REDACTED_KEY]" in result["_dropped_keys"] or "[REDACTED_KEY]" in result
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"Authorization: {_BEARER}", f"x {_JWT} y", f"{_ARGON}", "call basic dXNlcjpwYXNzd29yZA== now"],
+)
+def test_secret_spans_are_found_anywhere_in_a_string_value(text: str) -> None:
+    assert sanitize_details({"note": text}) == {"note": REDACTED}

@@ -25,7 +25,13 @@ Details (``sanitize_details``)
   ``authorization``, ``credential``, ``apikey``, ``privatekey`` or ``cookie`` has its whole value replaced by
   ``"[REDACTED]"``. Matching is deliberately broad: a harmless key such as ``token_count`` is redacted too.
   String values that look like ``Bearer …``/``Basic …`` credentials, JWTs or Argon2 hashes are redacted even
-  under an innocent key.
+  under an innocent key. The same patterns are searched for *anywhere* in a string value (whole value
+  redacted) and in a **key name** (the key is replaced by ``[REDACTED_KEY]``, so a credential in a key never
+  reaches the database, the log or ``_dropped_keys``). Keys that end up with the same name get a stable
+  ``#2``, ``#3`` … suffix in sorted order of their original text, so the result does not depend on
+  insertion order.
+  The patterns have no word boundary before ``bearer``/``basic`` (so ``xBearer …`` is caught) and also
+  match harmless text such as the key ``basic info``; that over-redaction is accepted.
 - Every string is first capped at 2048 characters (a ``…`` marks the cut), every container at 100 items and
   nesting at 8 levels; key names are capped at 64 characters (keys differing only after that collapse).
 - Size: the canonical JSON (sorted keys, compact separators, UTF-8) is limited to ``MAX_DETAILS_BYTES``
@@ -61,6 +67,7 @@ logger = logging.getLogger("netsentinel.audit")
 
 MAX_DETAILS_BYTES: Final = 4096
 REDACTED: Final = "[REDACTED]"
+REDACTED_KEY: Final = "[REDACTED_KEY]"
 MAX_DEPTH: Final = 8
 MAX_ITEMS: Final = 100
 MAX_STRING_CHARS: Final = 2048
@@ -84,9 +91,9 @@ SECRET_KEY_FRAGMENTS: Final = (
     "cookie",
 )
 _SECRET_VALUE_PATTERNS: Final = (
-    re.compile(r"^\s*(?:bearer|basic)\s+\S+", re.IGNORECASE),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"),
-    re.compile(r"\$argon2(?:id|i|d)\$"),
+    re.compile(r"(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.?[A-Za-z0-9_-]*"),
+    re.compile(r"\$argon2(?:id|i|d)\$\S*"),
 )
 _NON_ALNUM: Final = re.compile(r"[^a-z0-9]")
 _DROPPED_KEYS_LISTED: Final = 20
@@ -135,10 +142,22 @@ def is_secret_key(key: object) -> bool:
     return any(fragment in normalized for fragment in SECRET_KEY_FRAGMENTS)
 
 
+def contains_secret_value(text: str) -> bool:
+    """True if the text holds a Bearer/Basic credential, a JWT-like string or an Argon2-looking hash."""
+    return any(pattern.search(text) for pattern in _SECRET_VALUE_PATTERNS)
+
+
+def redact_secret_values(text: str) -> str:
+    """Replace each secret-looking span (see ``contains_secret_value``) with ``[REDACTED]``."""
+    for pattern in _SECRET_VALUE_PATTERNS:
+        text = pattern.sub(REDACTED, text)
+    return text
+
+
 def _safe_string(value: str) -> str:
     cut = value[:MAX_STRING_CHARS]
     cleaned = clean_text(cut, MAX_STRING_CHARS)
-    if any(pattern.search(cleaned) for pattern in _SECRET_VALUE_PATTERNS):
+    if contains_secret_value(cleaned):
         return REDACTED
     return cleaned + "…" if len(value) > MAX_STRING_CHARS else cleaned
 
@@ -181,11 +200,28 @@ def _safe(value: Any, depth: int) -> Any:
     return f"<{type(value).__name__}>"  # never repr(): it could contain a secret
 
 
+def _safe_key(key: object) -> str:
+    """A key name that cannot carry a secret: control characters removed, capped, and replaced wholesale by
+    ``[REDACTED_KEY]`` if the (uncapped, so a cut cannot hide it) text looks like a credential."""
+    scanned = clean_text(str(key), MAX_STRING_CHARS)
+    if contains_secret_value(scanned):
+        return REDACTED_KEY
+    return scanned[:MAX_KEY_CHARS]
+
+
 def _safe_mapping(value: Mapping[Any, Any], depth: int) -> dict[str, Any]:
+    # Deterministic order: by safe name, then by the full original key text (never stored or logged).
+    keyed = sorted(
+        ((_safe_key(k), str(k), k, v) for k, v in value.items()),
+        key=lambda t: (t[0], t[1]),
+    )
     out: dict[str, Any] = {}
-    keyed = sorted(((clean_text(str(k), MAX_KEY_CHARS), k, v) for k, v in value.items()), key=lambda t: t[0])
-    for name, original_key, item in keyed[:MAX_ITEMS]:
-        out[name] = REDACTED if is_secret_key(original_key) else _safe(item, depth + 1)
+    for name, _text, original_key, item in keyed[:MAX_ITEMS]:
+        unique, n = name, 1
+        while unique in out:  # keys that sanitise to the same name get a stable numeric suffix
+            n += 1
+            unique = f"{name}#{n}"
+        out[unique] = REDACTED if is_secret_key(original_key) else _safe(item, depth + 1)
     if len(keyed) > MAX_ITEMS:
         out["_more_keys"] = len(keyed) - MAX_ITEMS
     return out

@@ -12,7 +12,9 @@ Semantics, deliberately different from the audit trail:
 - A failed persist is logged at ERROR for ``error``/``critical`` events and WARNING otherwise, with only the
   exception class and SQLSTATE (no message, no details).
 - There is no security classification; details are scrubbed and size-capped with the audit helpers.
-- The component is capped at 64 characters and the message at 1000.
+- The component (64 characters) and the message (1000) are cleaned, then scrubbed of Bearer/Basic
+  credentials, JWT-like strings and Argon2-looking hashes (each replaced by ``[REDACTED]``), then capped.
+  This happens before anything is logged or persisted; the original text is never logged, even on failure.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from app.services.audit import (
     SessionFactory,
     clean_text,
     failure_fields,
+    redact_secret_values,
     sanitize_details,
     write_independently,
 )
@@ -39,6 +42,11 @@ logger = logging.getLogger("netsentinel.system_events")
 
 MAX_COMPONENT_CHARS: Final = 64
 MAX_MESSAGE_CHARS: Final = 1000
+
+
+def _redacted(value: str, limit: int) -> str:
+    """Clean, redact secret-looking spans, *then* cap, so a cut can never leave half a credential behind."""
+    return clean_text(redact_secret_values(clean_text(str(value), 20 * limit)), limit)
 
 
 class EventLevel(enum.StrEnum):
@@ -87,8 +95,8 @@ class SystemEventService:
             level_value = EventLevel(str(level))
             values: dict[str, Any] = {
                 "level": level_value.value,
-                "component": clean_text(component, MAX_COMPONENT_CHARS).strip() or "unknown",
-                "message": clean_text(message, MAX_MESSAGE_CHARS),
+                "component": _redacted(component, MAX_COMPONENT_CHARS).strip() or "unknown",
+                "message": _redacted(message, MAX_MESSAGE_CHARS),
                 "details": sanitize_details(details),
             }
         except Exception as error:
