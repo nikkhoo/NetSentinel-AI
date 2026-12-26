@@ -8,6 +8,10 @@ Last updated: **2026-12-23** · GitHub `main` @ `7e8039f` (PR #7, BC-T4, squash-
 - **Phase 3 (Backend Core, "BC"): BC-T1 implemented and merged to `main` via PR #1 (`b049fcf`); BC-T2 implemented and merged to `main` via PR #3 (`3f6a8ac`, CI success); BC-T3 implemented and merged to `main` via PR #5 (`97ff061`; pull_request CI run 50833562857 and push CI run 51029447481 success); BC-T4 implemented and merged to `main` via PR #7 (squash commit `7e8039fe2a4f5f5d3e4fbb91e2f817f57e62809a`, 2026-12-23; pull_request CI run 51304294747 and push CI run 51306942728 success); BC-T5 is implemented in a draft PR awaiting independent review (not merged); BC-T6…T15 are NOT STARTED.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
 - The ML pipeline (original Phase 3, now "Phase 3-ML") has not started and is deferred.
 
+## BC-T6 status (2026-12-26)
+
+BC-T6 (authentication dependency and RBAC) is implemented on `bc-t6-implementation` as a **draft PR awaiting independent review; not merged, not deployed**. It adds no endpoint that issues tokens (no login or refresh), so no authentication is exposed. Sandbox results are in the PR description. Still true: HTTPS is **not verified** (no public authentication over plain HTTP); F3 and F5 remain hard BC-T7 prerequisites; BC-T5 is merged (PR #9, `1606a43`) and migration `0002` was applied and verified on Ubuntu (user-confirmed); BC-T7 onward is not started.
+
 ## Verified
 
 | Item | Evidence |

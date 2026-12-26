@@ -115,6 +115,7 @@ class AuditAction(enum.StrEnum):
     USER_UPDATE = "user.update"
     ALERT_STATUS_CHANGE = "alert.status_change"
     ALERTS_EXPORT = "alerts.export"
+    AUTHZ_DENIED = "authz.denied"  # default action for a denied permission check (BC-T6)
 
 
 SECURITY_ACTION_PREFIXES: Final = ("auth.", "user.")

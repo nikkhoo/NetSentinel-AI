@@ -59,6 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_methods=["GET", "POST", "PATCH", "DELETE"],
             allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
         )
+    app.state.settings = settings  # request-time code reads app-specific secrets from here, not a global
     register_exception_handlers(app)
     install_rate_limiting(app, settings)
     app.include_router(api_router)
