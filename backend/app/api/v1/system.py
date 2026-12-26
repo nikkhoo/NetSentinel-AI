@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import __version__
+from app.api.auth_deps import PUBLIC
 from app.core.database import get_db
 from app.core.migrations import code_head_revisions, database_revisions
 
@@ -33,7 +34,9 @@ class ReadyResponse(BaseModel):
     checks: ReadyCheck
 
 
-@router.get("/health", response_model=HealthResponse, summary="Liveness (no dependencies)")
+@router.get(
+    "/health", response_model=HealthResponse, summary="Liveness (no dependencies)", openapi_extra=PUBLIC
+)
 def health() -> HealthResponse:
     return HealthResponse(status="ok", version=__version__)
 
@@ -43,6 +46,7 @@ def health() -> HealthResponse:
     response_model=ReadyResponse,
     summary="Readiness: database reachable and migrations at head",
     responses={503: {"model": ReadyResponse}},
+    openapi_extra=PUBLIC,
 )
 def ready(response: Response, db: Session = Depends(get_db)) -> ReadyResponse:  # noqa: B008
     database: Literal["ok", "unreachable"] = "ok"
