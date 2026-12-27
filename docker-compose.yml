@@ -20,6 +20,9 @@ x-backend-env: &backend-env
   PASSWORD_MIN_LENGTH: ${PASSWORD_MIN_LENGTH:-12}
   MAX_JSON_BODY_BYTES: ${MAX_JSON_BODY_BYTES:-1048576}
   TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+  ARGON2_MAX_CONCURRENCY: ${ARGON2_MAX_CONCURRENCY:-2}
+  ARGON2_MAX_WAITING: ${ARGON2_MAX_WAITING:-8}
+  ARGON2_ACQUIRE_TIMEOUT_SECONDS: ${ARGON2_ACQUIRE_TIMEOUT_SECONDS:-2}
 
 services:
   db:
@@ -49,6 +52,10 @@ services:
   backend:
     build: { context: ., dockerfile: docker/backend.Dockerfile }
     environment: *backend-env
+    # Hard memory cap (F5). Budget: Python baseline + 64 MiB x ARGON2_MAX_CONCURRENCY + margin. Raise this
+    # together with ARGON2_MAX_CONCURRENCY. Swap is capped to the same value so the limit is not bypassed.
+    mem_limit: ${BACKEND_MEM_LIMIT:-768m}
+    memswap_limit: ${BACKEND_MEM_LIMIT:-768m}
     depends_on:
       migrate: { condition: service_completed_successfully }
     volumes:
