@@ -26,7 +26,7 @@ import logging
 import secrets
 import threading
 
-from argon2 import PasswordHasher, profiles
+from argon2 import PasswordHasher, Type, extract_parameters, profiles
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi.concurrency import run_in_threadpool
 
@@ -42,6 +42,18 @@ logger = logging.getLogger(__name__)
 
 _HASHER = PasswordHasher.from_parameters(profiles.RFC_9106_LOW_MEMORY)
 _PREFIX = "$argon2id$"
+
+# Stored-hash cost policy. An encoded Argon2 hash carries its own m/t/p and argon2-cffi verifies with the
+# *embedded* costs, so a corrupted or planted hash could make one verification arbitrarily expensive (the
+# limiter bounds how many run at once, not how costly each is). Ceilings are the application's own profile:
+# hashes with costs at or below it (legitimate legacy or weaker hashes, flagged by ``needs_rehash``) still
+# verify; anything above is refused before any Argon2 work. Changing the hashing profile means raising these.
+_MAX_MEMORY_KIB = profiles.RFC_9106_LOW_MEMORY.memory_cost
+_MAX_TIME_COST = profiles.RFC_9106_LOW_MEMORY.time_cost
+_MAX_PARALLELISM = profiles.RFC_9106_LOW_MEMORY.parallelism
+_ARGON2_VERSION = 0x13  # 19; only the current version is produced or accepted
+_MIN_SALT_BYTES, _MAX_SALT_BYTES = 8, 64
+_MIN_HASH_BYTES, _MAX_HASH_BYTES = 4, 128
 
 
 class PasswordTooLongError(ValueError):
@@ -73,6 +85,23 @@ def hash_password(password: str) -> str:
         raise InvalidPasswordCharactersError("password contains invalid characters") from None
 
 
+def _acceptable_stored_hash(stored_hash: str) -> bool:
+    """Parse the encoded hash (argon2-cffi's parser, no Argon2 work) and check it against the policy."""
+    try:
+        params = extract_parameters(stored_hash)
+    except (InvalidHashError, ValueError):
+        return False
+    return (
+        params.type is Type.ID
+        and params.version == _ARGON2_VERSION
+        and 1 <= params.parallelism <= _MAX_PARALLELISM
+        and 1 <= params.time_cost <= _MAX_TIME_COST
+        and 8 * params.parallelism <= params.memory_cost <= _MAX_MEMORY_KIB
+        and _MIN_SALT_BYTES <= params.salt_len <= _MAX_SALT_BYTES
+        and _MIN_HASH_BYTES <= params.hash_len <= _MAX_HASH_BYTES
+    )
+
+
 def verify_password(stored_hash: str, password: str) -> bool:
     """True only for a matching Argon2id hash; oversized or invalid input and bad hashes give False."""
     if exceeds_raw_length(password):  # rejected before normalisation
@@ -82,6 +111,11 @@ def verify_password(stored_hash: str, password: str) -> bool:
         return False
     if not stored_hash.startswith(_PREFIX):
         logger.warning("stored password hash is not Argon2id; verification refused")
+        return False
+    if not _acceptable_stored_hash(
+        stored_hash
+    ):  # before any permit or Argon2 work; nothing about it is logged
+        logger.warning("stored password hash rejected (malformed, or costs outside the accepted policy)")
         return False
     try:
         with argon2_permit():

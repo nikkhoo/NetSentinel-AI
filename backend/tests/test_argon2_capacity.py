@@ -19,6 +19,8 @@ from fastapi.testclient import TestClient
 from ns_testsupport import make_settings
 
 WAIT = 10.0
+# Shape-valid encoded hash (16-byte salt, 32-byte output) so the stored-hash cost guard lets it through.
+WELL_FORMED_HASH = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$" + "A" * 43
 
 
 def _until(predicate, timeout: float = WAIT) -> None:  # type: ignore[no-untyped-def]
@@ -241,13 +243,13 @@ def test_hash_verify_and_dummy_share_the_same_capacity(monkeypatch: pytest.Monke
     passwords._dummy_hash_value = "$argon2id$v=19$m=65536,t=3,p=4$cached"  # dummy hash exists; verify only
 
     t1, o1 = _spawn(passwords.hash_password, "a-long-enough-password")
-    t2, o2 = _spawn(passwords.verify_password, "$argon2id$v=19$m=65536,t=3,p=4$h", "a-long-enough-password")
+    t2, o2 = _spawn(passwords.verify_password, WELL_FORMED_HASH, "a-long-enough-password")
     assert stub.entered.acquire(timeout=WAIT) and stub.entered.acquire(timeout=WAIT)
     # Both permits are taken by one hash and one verify: dummy verify, hash and verify are all rejected.
     for call in (
         lambda: passwords.dummy_verify(),
         lambda: passwords.hash_password("another-long-password"),
-        lambda: passwords.verify_password("$argon2id$v=19$m=65536,t=3,p=4$h", "x" * 12),
+        lambda: passwords.verify_password(WELL_FORMED_HASH, "x" * 12),
     ):
         with pytest.raises(Argon2CapacityError):
             call()
@@ -283,7 +285,7 @@ def test_permit_released_when_the_hasher_raises(monkeypatch: pytest.MonkeyPatch,
     stub = GatedHasher(outcome=exc)
     stub.release.set()
     monkeypatch.setattr(passwords, "_HASHER", stub)
-    stored = "$argon2id$v=19$m=65536,t=3,p=4$h"
+    stored = WELL_FORMED_HASH
     for _ in range(2):  # a leaked permit would reject the second round
         with contextlib.suppress(Exception):  # only the permit accounting is under test
             passwords.verify_password(stored, "a-long-enough-password")
