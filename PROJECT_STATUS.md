@@ -1,6 +1,6 @@
 # PROJECT_STATUS
 
-Last updated: **2026-12-27** (F3/F5 prerequisites on an unmerged branch; `main` is `da688c9`) · GitHub `main` @ `da688c97b90c8499832220067f86dcbfa0083a02` (PR #11, docs sync after BC-T6; before it, `a60695e` was PR #10, BC-T6, squash-merged 2026-12-26; push CI run 51929930014 success; earlier: PR #9 BC-T5 `1606a43`, squash-merged 2026-12-25, push CI run 51798350397 success; PR #8 docs sync `221d876`; PR #7 BC-T4 `7e8039f`, squash-merged 2026-12-23, push CI run 51306942728 success; PR #6 docs sync `d9240b4`; BC-T3 PR #5 `97ff061`, push CI run 51029447481 success; PR #4 `872d4f6`, PR #3 BC-T2 `3f6a8ac` with push CI run 50658930965 success, PR #1 `b049fcf`, PR #2 `09e5a2e`). Earlier audit of `main` @ `c9b7128` (2026-12-19)
+Last updated: **2026-12-28** (F3/F5 prerequisites on open PR #12, not merged; `main` is `da688c9`) · GitHub `main` @ `da688c97b90c8499832220067f86dcbfa0083a02` (PR #11, docs sync after BC-T6; before it, `a60695e` was PR #10, BC-T6, squash-merged 2026-12-26; push CI run 51929930014 success; earlier: PR #9 BC-T5 `1606a43`, squash-merged 2026-12-25, push CI run 51798350397 success; PR #8 docs sync `221d876`; PR #7 BC-T4 `7e8039f`, squash-merged 2026-12-23, push CI run 51306942728 success; PR #6 docs sync `d9240b4`; BC-T3 PR #5 `97ff061`, push CI run 51029447481 success; PR #4 `872d4f6`, PR #3 BC-T2 `3f6a8ac` with push CI run 50658930965 success, PR #1 `b049fcf`, PR #2 `09e5a2e`). Earlier audit of `main` @ `c9b7128` (2026-12-19)
 
 ## Current phase
 

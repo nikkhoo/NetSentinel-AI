@@ -19,7 +19,7 @@ pre-release; nothing here is a stable API.
   like other requests. A request id must now match the allowed pattern in full (a trailing newline was accepted).
 
 ### Added (Phase 3 - backend core, BC-T1)
-- Dependencies for authentication and hardening: argon2-cffi, PyJWT, slowapi, email-validator (not yet imported).
+- Dependencies for authentication and hardening: argon2-cffi, PyJWT, slowapi, email-validator (added in BC-T1; imported by later tasks). Python dependencies are still version ranges, not a lockfile.
 - Optional authentication/limit settings with safe defaults; `COOKIE_SECURE` defaults to false (HTTP deployment).
 - `docs/deployment/cookies-and-https.md`.
 - Review fixes: `AUTH_RATE_LIMIT` uses full-string validation; `TRUSTED_PROXY_CIDRS` rejects host bits and overly broad
