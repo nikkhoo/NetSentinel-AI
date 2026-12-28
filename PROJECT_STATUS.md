@@ -8,7 +8,7 @@ Last updated: **2026-12-27** (F3/F5 prerequisites on an unmerged branch; `main` 
 - **Phase 3 (Backend Core, "BC"): BC-T1 implemented and merged to `main` via PR #1 (`b049fcf`); BC-T2 implemented and merged to `main` via PR #3 (`3f6a8ac`, CI success); BC-T3 implemented and merged to `main` via PR #5 (`97ff061`; pull_request CI run 50833562857 and push CI run 51029447481 success); BC-T4 implemented and merged to `main` via PR #7 (squash commit `7e8039fe2a4f5f5d3e4fbb91e2f817f57e62809a`, 2026-12-23; pull_request CI run 51304294747 and push CI run 51306942728 success); BC-T5 implemented and merged to `main` via PR #9 (squash commit `1606a43b89abf9f8dc6bb585f4386e88a3600e5b`, 2026-12-25; pull_request CI runs 51759451813 (code head `f4640a8`) and 51760692852 (final head `aaf0c6c`) and push CI run 51798350397 success); BC-T6 implemented and merged to `main` via PR #10 (squash commit `a60695ed39c07738f8905f37b442bc93fec0d9b4`, 2026-12-26; pull_request CI runs 51926862875 (code head `6b1e61b`) and 51927799569 (final head `5851d17`) and push CI run 51929930014 success); BC-T6 is **not deployed**; BC-T7…T15 are NOT STARTED.** Specification: `docs/roadmap/phase3-backend-core-plan.md`. The order change (backend before the ML pipeline) is **D-023, Accepted** by the user on 2026-12-19.
 - The ML pipeline (original Phase 3, now "Phase 3-ML") has not started and is deferred.
 
-## F3/F5 security prerequisites (2026-12-27, branch `security-f3-f5-prerequisites`, Draft PR; not merged)
+## F3/F5 security prerequisites (2026-12-27, branch `security-f3-f5-prerequisites`, PR #12; open and not merged)
 
 **F3 (dummy-verify warm-up) and F5 (Argon2 concurrency and overload protection) are implemented as reusable primitives.** No login, refresh or logout endpoint exists, so **login rate limiting and unknown-user timing equalisation are NOT complete until BC-T7 wires them into a protected login route.** BC-T7 is **not started**.
 
@@ -118,6 +118,10 @@ Starting point: `main` @ `09e5a2e`. Merged by squash as `3f6a8ac` (tree identica
 
 BC-T1 review follow-up (PR #1 review): `AUTH_RATE_LIMIT` now uses full-string validation (trailing newline rejected); `TRUSTED_PROXY_CIDRS` rejects host bits and networks broader than IPv4 /8 or IPv6 /16; `PASSWORD_MIN_LENGTH` and `MAX_JSON_BODY_BYTES` are passed through Compose and documented in `.env.example`. Sandbox checks re-run: ruff, ruff format, mypy, pip-audit, and base/dev/prod `docker compose config -q` all clean. GitHub Actions: pull_request runs 50535464390 (`3b8dae5`), 50621900555 (`0f2fe45`) and 50633456160 (`e510c4a`), and the push run 50637349397 on `main` @ `b049fcf`, all **success** (frontend, backend, audit, compose-smoke; `audit` is advisory).
 
+## Independent whole-project review (2026-12-28, branch `review-fixes-2026-12-28`)
+
+Scope: all code, tests, Docker/CI and tracking files on top of PR #12. Fixed: unhandled 500 responses bypassed the request middleware (no `X-Request-ID`, no security headers, `request_id: null`, no request log); request-id pattern accepted a trailing newline; stale README, CHANGELOG, CI comment, ROADMAP date and PROJECT_STATUS statements. **Recorded, not fixed (needs a decision or later task):** Python dependencies are ranges, not a lockfile (reproducibility goal); pre-commit pins ruff `v0.8.6` while CI installs the latest (`ruff>=0.5`), so formatting can differ; non-JSON request bodies are not size-limited by the backend (only nginx's 105 MB cap) until upload routes exist (P5-T5); `/system/ready` is unauthenticated and queries the database on every call; the uvicorn `--proxy-headers` interaction with `TRUSTED_PROXY_CIDRS` is still the unresolved BC-T15 design item; there is **no ML, traffic-processing, detection or dashboard code yet** (M2 to M6 not started), so the headline "AI-powered intrusion detection" requirement is 0% delivered.
+
 ## Open issues found by the audit
 
 | # | Issue | State |
@@ -133,7 +137,7 @@ Carried over: Python dependencies are version ranges, not a lockfile; `pytest` s
 
 ## Blockers / needs from the user
 
-1. BC-T7 has hard prerequisites F5 and F3 (Argon2 concurrency and resource limits; dummy-verify warm-up and timing; see the plan), **not implemented**; migration `0002` was applied and verified on the Ubuntu deployment (user-confirmed; its collision check aborts if existing usernames collide when lower-cased, D-030); BC-T5 is merged (PR #9, `1606a43`); BC-T6 is merged (PR #10, `a60695e`; not deployed); BC-T7 is **not started** and starts only when you say so. Also decide the BC-T15 Uvicorn `--proxy-headers` design (single trust boundary, see above).
+1. BC-T7 had hard prerequisites F5 and F3 (Argon2 concurrency and resource limits; dummy-verify warm-up and timing; see the plan); both are now **implemented as primitives on PR #12 (open, not merged)**, and BC-T7 must still integrate them; migration `0002` was applied and verified on the Ubuntu deployment (user-confirmed; its collision check aborts if existing usernames collide when lower-cased, D-030); BC-T5 is merged (PR #9, `1606a43`); BC-T6 is merged (PR #10, `a60695e`; not deployed); BC-T7 is **not started** and starts only when you say so. Also decide the BC-T15 Uvicorn `--proxy-headers` design (single trust boundary, see above).
 2. Tell me why the trust-store change (D-026) was needed, so it can be confirmed.
 3. Confirm the README dev-override Compose command (`-f docker-compose.dev.yml`) so P2-T11 can close.
 4. HTTPS: not verified. Required before production authentication is exposed to public users and before `COOKIE_SECURE=true` (D-024).
@@ -142,7 +146,7 @@ Carried over: Python dependencies are version ranges, not a lockfile; `pytest` s
 ## Decision status (see DECISIONS.md)
 
 - **Accepted:** D-003, D-016–D-020, D-023.
-- **Accepted 2026-12-19:** D-023 (backend core first, then ML); D-018 reaffirmed; D-024 (with modification: no public auth over plain HTTP), D-025, D-027, D-029; D-028 (verification of CIDRs on the Ubuntu deployment pending). Implementation: only the BC-T1 settings exist so far.
+- **Accepted 2026-12-19:** D-023 (backend core first, then ML); D-018 reaffirmed; D-024 (with modification: no public auth over plain HTTP), D-025, D-027, D-029; D-028 (verification of CIDRs on the Ubuntu deployment pending). Implementation: see the phase and BC sections above (BC-T1…T6 merged; F3/F5 on PR #12).
 - **Accepted (user, 2026-12-22):** D-021 and D-022 (text unchanged, checked against the code and CI) and D-030 (BC-T4 data-layer details).
 - **Proposed, implementation checked:** D-026 (observed in repo; CI build passes; **kept Proposed by the user**).
 - **Proposed (no objection recorded; work proceeded):** D-001, D-002, D-004–D-015. No decision is "Verified" in the strict sense of user-accepted plus checked.

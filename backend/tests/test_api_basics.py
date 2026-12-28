@@ -72,6 +72,24 @@ def test_unhandled_error_does_not_leak_details(point_app_at) -> None:  # type: i
     assert r.json()["title"] == "Internal server error"
 
 
+def test_unhandled_error_keeps_request_id_and_security_headers(point_app_at, caplog) -> None:  # type: ignore[no-untyped-def]
+    """Regression: the 500 used to bypass the request middleware (no headers, request_id null, no log)."""
+    point_app_at("postgresql+psycopg://nobody@127.0.0.1:1/none")
+    r = _app_with_probe_routes().get("/__probe/boom", headers={"X-Request-ID": "abcdefgh1234"})
+    assert r.status_code == 500
+    assert r.headers["x-request-id"] == "abcdefgh1234" and r.json()["request_id"] == "abcdefgh1234"
+    assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
+    assert r.headers["content-type"].startswith("application/problem+json")
+
+
+def test_request_id_must_match_in_full() -> None:
+    from app.core.middleware import _SAFE_REQUEST_ID
+
+    assert _SAFE_REQUEST_ID.fullmatch("abcdefgh1234")
+    assert not _SAFE_REQUEST_ID.fullmatch("abcdefgh1234\n")  # `$` with match() would have accepted this
+    assert not _SAFE_REQUEST_ID.fullmatch("short")
+
+
 def test_docs_disabled_in_production(point_app_at) -> None:  # type: ignore[no-untyped-def]
     point_app_at("postgresql+psycopg://nobody@127.0.0.1:1/none")
     with TestClient(create_app(make_settings(environment="production"))) as c:

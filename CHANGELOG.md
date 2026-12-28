@@ -5,6 +5,19 @@ pre-release; nothing here is a stable API.
 
 ## [Unreleased]
 
+### Added (Phase 3 - backend core, BC-T2 to BC-T6 and the F3/F5 security prerequisites)
+- BC-T2 API plumbing (pagination, strict query parameters, JSON body limit, rate limiter, trusted-proxy client IP);
+  BC-T3 Argon2id passwords, password policy and JWT/refresh-token primitives; BC-T4 migration `0002` and
+  user/refresh-token repositories; BC-T5 independent audit and system-event services; BC-T6 authentication
+  dependency and role-based permissions. None of these adds a login, refresh or logout endpoint.
+- F3/F5 (PR #12): dummy password verification warmed up at startup; process-wide bounded Argon2 concurrency
+  limiter with HTTP 503 + `Retry-After` mapping; `ARGON2_*` settings; backend container memory limit; stored-hash
+  cost guard (encoded Argon2 parameters are validated before verification).
+
+### Fixed (independent review, 2026-12-28)
+- Unhandled 500 responses now carry `X-Request-ID`, the security headers and the real `request_id`, and are logged
+  like other requests. A request id must now match the allowed pattern in full (a trailing newline was accepted).
+
 ### Added (Phase 3 - backend core, BC-T1)
 - Dependencies for authentication and hardening: argon2-cffi, PyJWT, slowapi, email-validator (not yet imported).
 - Optional authentication/limit settings with safe defaults; `COOKIE_SECURE` defaults to false (HTTP deployment).
@@ -20,7 +33,7 @@ pre-release; nothing here is a stable API.
   audit_logs, system_events, app_settings); roles seeded, no default users.
 - Library skeletons `netsentinel_ml` and `netsentinel_traffic` (no functionality yet).
 - Frontend skeleton (React, TypeScript, Vite, Tailwind) with a live system-status page.
-- Docker images, Compose files (base/dev/prod), Makefile, CI workflow (not yet run), pre-commit config.
+- Docker images, Compose files (base/dev/prod), Makefile, CI workflow, pre-commit config.
 - Tests: configuration, API basics, database/migrations (real PostgreSQL), import boundaries, repository hygiene, frontend.
 
 ### Design (Phase 1)

@@ -17,11 +17,11 @@ _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 # slowapi/limits syntax subset we allow, e.g. "5/minute". Use fullmatch: `$` accepts a trailing newline.
 _RATE_LIMIT = re.compile(r"[1-9][0-9]{0,5}/(second|minute|hour|day)")
 
-# Values that must never be accepted as a real secret (they appear in docs/examples).
 # Broadest network a trusted-proxy entry may describe. A trusted proxy list is a security boundary: anything
 # wider than this is almost certainly a mistake and would let outside hosts spoof X-Forwarded-For (D-028).
 _MIN_PROXY_PREFIX = {4: 8, 6: 16}
 
+# Values that must never be accepted as a real secret (they appear in docs/examples).
 _PLACEHOLDER_MARKERS = ("changeme", "change-me", "change_me", "replace", "example", "secret", "xxx")
 
 

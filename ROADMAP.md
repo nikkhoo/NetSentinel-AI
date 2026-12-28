@@ -1,6 +1,6 @@
 # ROADMAP
 
-Canonical roadmap for NetSentinel AI. Last updated: **2026-12-19** (Phase 2 evidence refreshed; Phase 3 backend-core plan added)
+Canonical roadmap for NetSentinel AI. Last updated: **2026-12-28** (independent review; F3/F5 and BC-T1…T6 status below)
 
 Legend: `[x]` done **and acceptance criteria verified** · `[ ]` not done · **Pri** P0 (core) · P1 (needed for MVP) · P2 (MVP polish) · P3 (stretch).
 `Deps` lists task IDs that must finish first. AC = acceptance criteria (how completion is verified).

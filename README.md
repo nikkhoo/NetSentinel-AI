@@ -3,10 +3,11 @@
 AI-powered Network Intrusion Detection and Threat Monitoring Platform - for **authorised, defensive** network
 monitoring only.
 
-> **Status: Phase 2 of 7 (project foundation).** The application currently provides a backend skeleton
-> (health/readiness endpoints, PostgreSQL migrations), a frontend status page and Docker/CI scaffolding.
-> **Not implemented yet:** authentication, PCAP ingestion, flow extraction, ML training/inference, detection,
-> alerts and the dashboard. See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) and [`ROADMAP.md`](ROADMAP.md).
+> **Status: early development. Foundation (Phase 2) is done; the backend core (Phase 3 "BC") is in progress.**
+> Implemented: backend skeleton (health/readiness), PostgreSQL migrations, security primitives (Argon2id password
+> hashing with concurrency limits, JWT access tokens, RBAC and audit services), a frontend status page and
+> Docker/CI scaffolding. **Not implemented yet:** any authentication endpoint (login/refresh/logout), PCAP
+> ingestion, flow extraction, ML training/inference, detection, alerts and the dashboard. See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) and [`ROADMAP.md`](ROADMAP.md).
 > No experiment has been run and no datasets are included.
 
 ## Documents
@@ -30,14 +31,15 @@ cd frontend && npm run dev                # http://localhost:5173 (proxies /api 
 ```
 The API docs are at `http://localhost:8000/api/v1/docs` outside production.
 
-## Quick start (Docker Compose) - UNVERIFIED by the authors
+## Quick start (Docker Compose) - verified in CI, reported working by the maintainer
 ```bash
 cp .env.example .env     # set POSTGRES_PASSWORD and SECRET_KEY (generate random values)
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 # frontend: http://localhost:8080
 ```
-The Compose files pass a static `docker compose config` check, but images have **not** been built or started
-by the authors yet. Follow [`docs/deployment/verification.md`](docs/deployment/verification.md) and report results.
+The Compose files pass `docker compose config`, and the CI `compose-smoke` job builds and starts the stack on a
+GitHub runner. A deployment on the maintainer's server is user-reported, not independently verified, and HTTPS is
+not verified. Follow [`docs/deployment/verification.md`](docs/deployment/verification.md) to check your own host.
 
 ## Tests
 ```bash
