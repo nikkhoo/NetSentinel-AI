@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     login_max_failures: int = Field(default=5, ge=3, le=20)
     login_lock_minutes: int = Field(default=15, ge=1, le=1440)
+    # Argon2 resource protection (F5). Each operation reserves 64 MiB (RFC 9106 low-memory profile, p=4), so
+    # the default of 2 concurrent operations bounds Argon2 memory at about 128 MiB per process.
+    argon2_max_concurrency: int = Field(default=2, ge=1, le=32)
+    argon2_max_waiting: int = Field(default=8, ge=0, le=256)
+    argon2_acquire_timeout_seconds: float = Field(default=2.0, ge=0, le=30)
     auth_rate_limit: str = "5/minute"
     password_min_length: int = Field(default=12, ge=12, le=128)
     export_max_rows: int = Field(default=50_000, ge=1, le=1_000_000)

@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
@@ -17,6 +18,8 @@ from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
 from app.core.ratelimit import install_rate_limiting
+from app.security.capacity import configure_limiter
+from app.security.passwords import warm_up_dummy_verification
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +38,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "live_capture_enabled": settings.live_capture_enabled,
             },
         )
+        configure_limiter(
+            settings.argon2_max_concurrency,
+            settings.argon2_max_waiting,
+            settings.argon2_acquire_timeout_seconds,
+        )
+        try:
+            # Before requests are accepted: generate the dummy hash and spend one real verification (F3).
+            await run_in_threadpool(warm_up_dummy_verification)
+        except Exception as exc:
+            # Only the class is logged (never a password, hash or message); startup must not continue
+            # without the unknown-user timing control.
+            logger.error("dummy password verification warm-up failed: %s", type(exc).__name__)
+            raise
         yield
         logger.info("stopped")
 

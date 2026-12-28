@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import request_id_var
+from app.security.capacity import Argon2CapacityError
 
 logger = logging.getLogger(__name__)
 PROBLEM_JSON = "application/problem+json"
@@ -54,6 +55,19 @@ async def _validation_error(request: Request, exc: Exception) -> JSONResponse:
     return problem_response(request, 422, "Validation error", "Request validation failed", {"errors": errors})
 
 
+async def _argon2_capacity(request: Request, exc: Exception) -> JSONResponse:
+    """503 + Retry-After when Argon2 capacity is exhausted (F5). Identical for any account, known or not."""
+    assert isinstance(exc, Argon2CapacityError)
+    logger.warning("argon2 capacity exhausted", extra={"path": request.url.path})
+    return problem_response(
+        request,
+        503,
+        _title(503),
+        "The server is busy. Please retry shortly.",
+        headers={"Retry-After": str(exc.retry_after_seconds)},
+    )
+
+
 async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
     logger.exception("unhandled exception", extra={"path": request.url.path})
     return problem_response(request, 500, "Internal server error")
@@ -76,4 +90,5 @@ def _title(status: int) -> str:
 def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _http_exception)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(Argon2CapacityError, _argon2_capacity)
     app.add_exception_handler(Exception, _unhandled)

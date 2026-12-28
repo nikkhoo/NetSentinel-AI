@@ -117,7 +117,7 @@ def test_dummy_verify_spends_one_real_argon2_verification(monkeypatch: pytest.Mo
             return real.verify(hash_, password)
 
     monkeypatch.setattr(passwords, "_HASHER", Spy())
-    passwords._dummy_hash.cache_clear()
+    passwords.reset_dummy_verification()  # F3: internal change (was functools.cache.cache_clear)
     dummy_verify()
     dummy_verify()
     assert len(calls) == 2
@@ -126,10 +126,10 @@ def test_dummy_verify_spends_one_real_argon2_verification(monkeypatch: pytest.Mo
 
 
 def test_dummy_hash_is_lazy() -> None:
-    passwords._dummy_hash.cache_clear()
-    assert passwords._dummy_hash.cache_info().currsize == 0
+    passwords.reset_dummy_verification()  # F3: internal change (was functools.cache.cache_info)
+    assert passwords._dummy_hash_value is None
     dummy_verify()
-    assert passwords._dummy_hash.cache_info().currsize == 1
+    assert passwords._dummy_hash_value is not None
 
 
 # --- F1: surrogates and noncharacters ----------------------------------------------------------------------
