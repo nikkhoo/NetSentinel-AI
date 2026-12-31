@@ -1,5 +1,5 @@
-# CI for NetSentinel AI. NOTE: this workflow has NOT been executed yet (no GitHub run exists);
-# see PROJECT_STATUS.md. Its commands mirror the Makefile targets that were run locally.
+# CI for NetSentinel AI. Its commands mirror the Makefile targets; run results are recorded in
+# PROJECT_STATUS.md.
 name: ci
 on:
   push: { branches: [main] }

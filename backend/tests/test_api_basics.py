@@ -1,4 +1,5 @@
 import json
+import logging
 
 from app.main import create_app
 from fastapi import FastAPI
@@ -70,6 +71,44 @@ def test_unhandled_error_does_not_leak_details(point_app_at) -> None:  # type: i
     text = json.dumps(r.json())
     assert "secret-internal-detail" not in text and "postgres://" not in text
     assert r.json()["title"] == "Internal server error"
+
+
+class _Collect(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def test_unhandled_error_keeps_request_id_and_security_headers(point_app_at) -> None:  # type: ignore[no-untyped-def]
+    """Regression: the 500 used to bypass the request middleware (no headers, request_id null, no log)."""
+    point_app_at("postgresql+psycopg://nobody@127.0.0.1:1/none")
+    client = _app_with_probe_routes()  # builds the app (and its logging setup) first
+    collector = _Collect()
+    request_logger = logging.getLogger("app.request")
+    request_logger.addHandler(collector)
+    try:
+        r = client.get("/__probe/boom", headers={"X-Request-ID": "abcdefgh1234"})
+    finally:
+        request_logger.removeHandler(collector)
+    # Exactly one request log entry for this request id, carrying the real status and path.
+    entries = [x for x in collector.records if getattr(x, "request_id", None) == "abcdefgh1234"]
+    assert len(entries) == 1
+    assert (entries[0].status, entries[0].path, entries[0].method) == (500, "/__probe/boom", "GET")  # type: ignore[attr-defined]
+    assert r.status_code == 500
+    assert r.headers["x-request-id"] == "abcdefgh1234" and r.json()["request_id"] == "abcdefgh1234"
+    assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
+    assert r.headers["content-type"].startswith("application/problem+json")
+
+
+def test_request_id_must_match_in_full() -> None:
+    from app.core.middleware import _SAFE_REQUEST_ID
+
+    assert _SAFE_REQUEST_ID.fullmatch("abcdefgh1234")
+    assert not _SAFE_REQUEST_ID.fullmatch("abcdefgh1234\n")  # `$` with match() would have accepted this
+    assert not _SAFE_REQUEST_ID.fullmatch("short")
 
 
 def test_docs_disabled_in_production(point_app_at) -> None:  # type: ignore[no-untyped-def]

@@ -11,10 +11,13 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.core.errors import problem_response
 from app.core.logging import request_id_var
 
 logger = logging.getLogger("app.request")
-_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+_SAFE_REQUEST_ID = re.compile(
+    r"[A-Za-z0-9._-]{8,64}"
+)  # used with fullmatch: `$` would accept a trailing newline
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -30,11 +33,18 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         incoming = request.headers.get("x-request-id", "")
-        request_id = incoming if _SAFE_REQUEST_ID.match(incoming) else uuid.uuid4().hex
+        request_id = incoming if _SAFE_REQUEST_ID.fullmatch(incoming) else uuid.uuid4().hex
         token = request_id_var.set(request_id)
         started = time.perf_counter()
         try:
-            response = await call_next(request)
+            try:
+                response = await call_next(request)
+            except Exception:
+                # Answer here, inside the middleware, so the 500 still carries the request id and the security
+                # headers and is logged like every other request. (Starlette's own handler for Exception runs
+                # outside this middleware and would return a bare response with `request_id: null`.)
+                logger.exception("unhandled exception", extra={"path": request.url.path})
+                response = problem_response(request, 500, "Internal server error")
         finally:
             request_id_var.reset(token)
         elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
