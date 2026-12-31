@@ -307,8 +307,18 @@ def test_tokens_and_headers_never_reach_the_logs(
 # ---- HEAD, OPTIONS, public routes, factory checks --------------------------------------------------
 
 
-def test_head_on_a_get_route_is_not_served_and_so_cannot_bypass_authentication(client: TestClient) -> None:
-    assert client.head(WHOAMI).status_code == 405  # FastAPI registers GET only; there is no HEAD handler
+def test_head_on_a_get_route_cannot_bypass_authentication(client: TestClient) -> None:
+    # Older Starlette/FastAPI register GET only, so HEAD is 405. Newer releases serve HEAD for GET routes
+    # through the route's dependencies, so an unauthenticated HEAD is 401. Either way it must never succeed
+    # and never carry protected data; only that invariant is asserted (the status is version-dependent).
+    for headers in ({}, {"Authorization": "Bearer not-a-valid-token"}):
+        response = client.head(WHOAMI, headers=headers)
+        assert response.status_code in (401, 405)
+        assert response.content == b""
+        if response.status_code == 401:  # served through the authentication dependency, like GET
+            assert response.headers.get("www-authenticate") == client.get(
+                WHOAMI, headers=headers
+            ).headers.get("www-authenticate")
 
 
 def test_options_without_cors_headers_is_not_served(client: TestClient) -> None:
